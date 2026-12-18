@@ -1,0 +1,14 @@
+{
+  "id": "autostrada-eventi",
+  "name": "Autostrada: eventi",
+  "description": "Mostra gli agenti di OpenClaw nell'ufficio di autostrada: solo etichette brevi e redatte, mai il testo delle conversazioni.",
+  "version": "0.1.0",
+  "activation": { "onStartup": true },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "cervello": { "type": "string", "description": "Cartella del cervello (predefinita: ~/.claude/cervello)." }
+    }
+  }
+}

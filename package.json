@@ -1,0 +1,26 @@
+{
+  "name": "autostrada",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build --config web/vite.config.ts",
+    "typecheck:web": "tsc -p web",
+    "test": "claude plugin test mod && node --test test/",
+    "validate": "claude plugin validate mod",
+    "typecheck": "tsc -p mod --noEmit",
+    "test:opencode": "bun test opencode",
+    "typecheck:server": "tsc -p mod/server",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

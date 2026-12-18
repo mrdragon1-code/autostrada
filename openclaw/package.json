@@ -1,0 +1,8 @@
+{
+  "name": "autostrada-eventi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Gli agenti di OpenClaw nell'ufficio di autostrada.",
+  "openclaw": { "extensions": ["./index.ts"] }
+}

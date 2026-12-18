@@ -1,0 +1,14 @@
+{
+  "name": "autostrada-opencode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Collega il cervello di autostrada a opencode: memoria, agenti, eventi dell'ufficio.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "scripts": {
+    "test": "bun test"
+  }
+}

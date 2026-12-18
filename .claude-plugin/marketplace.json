@@ -1,0 +1,11 @@
+{
+  "name": "autostrada",
+  "owner": { "name": "alex" },
+  "plugins": [
+    {
+      "name": "autostrada",
+      "source": "./mod",
+      "description": "Un cervello condiviso per Claude Code: memoria, piani e note per progetto, apribile con Obsidian."
+    }
+  ]
+}

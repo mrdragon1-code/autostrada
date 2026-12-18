@@ -1,0 +1,24 @@
+[Unit]
+Description=Autostrada: sito del cervello e ufficio degli agenti (Claude Code e opencode)
+
+[Service]
+Type=simple
+ExecStartPre=+/usr/bin/mkdir -p -m 700 %h/.local/share/autostrada
+ExecStart=/usr/bin/node %h/progetti/programmi/autostrada/mod/server/server.mjs
+Environment=AUTOSTRADA_STANDALONE=1
+Environment=AUTOSTRADA_PORT=47400
+Environment=AUTOSTRADA_BRAIN=%h/.claude/cervello
+Environment=AUTOSTRADA_CLAUDE=%h/.claude
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+# Le corse scrivono solo nella cartella del progetto: le cartelle dei progetti vanno elencate qui (ProtectHome=read-only).
+# Le copie isolate stanno in ~/.local/share/autostrada: se non c'è, systemd non avvia l'unità, quindi la crea prima (con "+" senza restrizioni).
+# Con AUTOSTRADA_WORKTREES su un'altra cartella, aggiungi anche quella qui sotto.
+ReadWritePaths=%h/.claude %t %h/.config/autostrada %h/.local/share/autostrada %h/progetti -%h/Progetti
+ProtectHome=read-only
+
+[Install]
+WantedBy=default.target

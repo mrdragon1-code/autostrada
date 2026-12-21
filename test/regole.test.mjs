@@ -10,6 +10,8 @@ import { HttpError } from '../mod/server/brain-files.ts'
 import { proposteAgenti } from '../mod/server/proposte.ts'
 import { LIMITI_REGOLE, REGOLE_PREDEFINITE, leggiRegole, provaRegole, salvaRegole } from '../mod/server/regole.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const temporanee = []
 after(() => {
   for (const cartella of temporanee) fs.rmSync(cartella, { recursive: true, force: true })
@@ -54,7 +56,7 @@ test('ogni regola ha il suo minimo e il suo massimo; fuori no, e i numeri strani
   assert.deepEqual(provaRegole({ ...REGOLE_PREDEFINITE, quotaProblemi: 0.3333, moltiplicatoreCosto: 2.456 }).regole, { ...REGOLE_PREDEFINITE, quotaProblemi: 0.33, moltiplicatoreCosto: 2.46 })
 })
 
-test('senza file valgono le predefinite; si salva con permessi 600, si rilegge, e un salvataggio con l\'etag vecchio non passa', async () => {
+test('senza file valgono le predefinite; si salva con permessi 600, si rilegge, e un salvataggio con l\'etag vecchio non passa', { skip: SOLO_POSIX }, async () => {
   const brain = cervello()
   const prima = await leggiRegole(brain)
   assert.deepEqual([prima.regole, prima.personalizzate, prima.avviso], [REGOLE_PREDEFINITE, false, undefined])

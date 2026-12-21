@@ -10,6 +10,8 @@ import { after, before, test } from 'node:test'
 
 import { updateCardText } from '../mod/server/brain-files.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SERVER = path.join(import.meta.dirname, '..', 'mod', 'server', 'server.mjs')
 let root, brain, claude, child, lines, port
 
@@ -368,7 +370,7 @@ test('una nota si salva solo con l impronta letta: se è cambiata altrove il sal
   assert.deepEqual((await fs.readdir(path.dirname(full))).filter(n => n.endsWith('.tmp')), [], 'nessun file temporaneo resta')
 })
 
-test('due salvataggi con la stessa impronta arrivati insieme: uno solo passa; i permessi del file restano', async () => {
+test('due salvataggi con la stessa impronta arrivati insieme: uno solo passa; i permessi del file restano', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const rel = 'progetti/alfa/note/insieme.md'
   const full = path.join(brain, ...rel.split('/'))
@@ -393,7 +395,7 @@ test('due salvataggi con la stessa impronta arrivati insieme: uno solo passa; i 
   }
 })
 
-test('FIFO, file enormi e collegamenti nel cervello non bloccano il sito né fanno scrivere altrove', async () => {
+test('FIFO, file enormi e collegamenti nel cervello non bloccano il sito né fanno scrivere altrove', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const note_ = path.join(brain, 'progetti', 'alfa', 'note')
   execFileSync('mkfifo', [path.join(note_, 'fifo.md')])

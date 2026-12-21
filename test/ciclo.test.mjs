@@ -8,6 +8,8 @@ import { after, test } from 'node:test'
 import { HttpError } from '../mod/server/brain-files.ts'
 import { AGENTE_CORRETTORE, LIMITI_CICLO, creaAttese, creaCicli, creaRegistroCicli, promptCorrezione } from '../mod/server/ciclo.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const COPIA = 'abcdef0123456789'
 const T0 = Date.parse('2026-12-17T10:00:00Z')
@@ -426,7 +428,7 @@ const finito = (campi = {}) => ({
   inizio: T0, fine: T0 + 60_000, speso: 1.3, tentativi: [{ n: 1, errori: 2, nonOk: 1, costo: 0.6, ricontrollato: true }], restano: [{ controllo: 'test', esito: 'errori', errori: 2, righe: ['FAIL a'] }], attivita: '', ...campi,
 })
 
-test('il registro dei cicli: file 600, dal più recente, e scarta le righe che non tornano', async () => {
+test('il registro dei cicli: file 600, dal più recente, e scarta le righe che non tornano', { skip: SOLO_POSIX }, async () => {
   const radice = cartella()
   const file = path.join(radice, '.storico', 'cicli.jsonl')
   const registro = creaRegistroCicli({ file })

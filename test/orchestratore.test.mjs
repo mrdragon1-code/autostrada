@@ -9,6 +9,8 @@ import { HttpError } from '../mod/server/brain-files.ts'
 import { creaAttese } from '../mod/server/ciclo.ts'
 import { creaEsecutorePiani, creaRegistroPiani } from '../mod/server/orchestratore.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const COPIA = 'abcdef0123456789'
 const T0 = Date.parse('2026-12-21T10:00:00Z')
@@ -311,7 +313,7 @@ test('la copia è «in uso» dal primo compito all’ultimo, anche tra un compit
   assert.equal(m.piani.usaCopia(COPIA), false)
 })
 
-test('il registro dei piani finiti è un file 600 con titoli, stati e costi, senza richieste né segreti, e scarta le righe che non tornano', async () => {
+test('il registro dei piani finiti è un file 600 con titoli, stati e costi, senza richieste né segreti, e scarta le righe che non tornano', { skip: SOLO_POSIX }, async () => {
   const cartella = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'registro-piani-')))
   temporanee.push(cartella)
   const file = path.join(cartella, '.storico', 'piani.jsonl')

@@ -13,6 +13,8 @@ import { creaCanali } from '../mod/server/canale.ts'
 import { impostazioni } from '../mod/server/lancio.ts'
 import { creaPiattaforma } from '../mod/server/piattaforma.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SERVER = path.join(import.meta.dirname, '..', 'mod', 'server')
 const TOKEN_A = 'a'.repeat(64)
 const TOKEN_B = 'b'.repeat(64)
@@ -123,7 +125,7 @@ test('Windows: gli indirizzi sono named pipe col nome dell utente, e il token st
 
 // ---------- Il token ----------
 
-test('il token giusto apre il canale: quello che segue la riga arriva al gestore, nello stesso pacchetto o dopo', async () => {
+test('il token giusto apre il canale: quello che segue la riga arriva al gestore, nello stesso pacchetto o dopo', { skip: SOLO_POSIX }, async () => {
   await inCartella(dir =>
     conCanale(dir, async ({ indirizzo, token, accettate }) => {
       assert.match(token(), /^[0-9a-f]{64}$/)
@@ -156,7 +158,7 @@ function alCanaleFino(indirizzo, scrivi, attesa, dopo) {
   })
 }
 
-test('senza il token giusto la connessione si chiude subito, senza risposta e senza che il gestore la veda', async () => {
+test('senza il token giusto la connessione si chiude subito, senza risposta e senza che il gestore la veda', { skip: SOLO_POSIX }, async () => {
   await inCartella(dir =>
     conCanale(dir, async ({ indirizzo, token, accettate }) => {
       const giusto = token()
@@ -185,7 +187,7 @@ test('senza il token giusto la connessione si chiude subito, senza risposta e se
   )
 })
 
-test('il token a pezzi arriva intero; uno alla volta, un byte ogni tanto, non tiene la connessione aperta', async () => {
+test('il token a pezzi arriva intero; uno alla volta, un byte ogni tanto, non tiene la connessione aperta', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     await conCanale(dir, async ({ indirizzo, token, accettate }) => {
       const giusto = token()
@@ -218,7 +220,7 @@ test('il token a pezzi arriva intero; uno alla volta, un byte ogni tanto, non ti
   })
 })
 
-test('un file del token rimasto o un collegamento messo al suo posto non si riempie: il file è nuovo e privato', async () => {
+test('un file del token rimasto o un collegamento messo al suo posto non si riempie: il file è nuovo e privato', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const bersaglio = path.join(dir, 'bersaglio')
     fs.writeFileSync(bersaglio, 'intatto')
@@ -238,7 +240,7 @@ test('un file del token rimasto o un collegamento messo al suo posto non si riem
   })
 })
 
-test('il file del token è nuovo a ogni avvio, privato, e sparisce alla chiusura', async () => {
+test('il file del token è nuovo a ogni avvio, privato, e sparisce alla chiusura', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     let primo
     await conCanale(dir, async ({ fileToken, canale }) => {
@@ -252,7 +254,7 @@ test('il file del token è nuovo a ogni avvio, privato, e sparisce alla chiusura
   })
 })
 
-test('senza token richiesto il canale parla come sempre e non scrive nessun file', async () => {
+test('senza token richiesto il canale parla come sempre e non scrive nessun file', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const indirizzo = path.join(dir, 's.sock')
     const canale = await creaCanali().apri(indirizzo, conn => conn.end('ciao\n'))
@@ -267,7 +269,7 @@ test('senza token richiesto il canale parla come sempre e non scrive nessun file
   })
 })
 
-test('un secondo sito sullo stesso indirizzo non parte e non tocca il token del primo', async () => {
+test('un secondo sito sullo stesso indirizzo non parte e non tocca il token del primo', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     for (const [nome, canali] of [['Linux', creaCanali()], ['Windows', creaCanali(finta())]]) {
       await conCanale(
@@ -284,7 +286,7 @@ test('un secondo sito sullo stesso indirizzo non parte e non tocca il token del 
   })
 })
 
-test('Windows (finto): si ascolta senza permessi da guardare, il token si scrive col file privato e la chiusura non toglie altro', async () => {
+test('Windows (finto): si ascolta senza permessi da guardare, il token si scrive col file privato e la chiusura non toglie altro', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const canali = creaCanali(finta())
     assert.equal(canali.richiediToken, true)
@@ -492,7 +494,7 @@ test('il lancio passa all hook solo il percorso del file del token, mai il token
   assert.equal(con.length, 9)
 })
 
-test('il sito intero con il token richiesto: i tre canali lo vogliono, i file sono privati e spariscono quando il sito si ferma', async () => {
+test('il sito intero con il token richiesto: i tre canali lo vogliono, i file sono privati e spariscono quando il sito si ferma', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const porta = await new Promise(resolve => {
       const libero = net.createServer().listen(0, '127.0.0.1', () => {

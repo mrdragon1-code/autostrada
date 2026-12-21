@@ -15,6 +15,8 @@ import { createCopie } from '../mod/server/copie.ts'
 import { createEsecuzione, trovaClaude } from '../mod/server/esecuzione.ts'
 import { createStorico } from '../mod/server/storico.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const FALSO = path.join(import.meta.dirname, 'fixtures', 'falso-claude.mjs')
 fs.chmodSync(FALSO, 0o755)
 const SENTINELLA = 'SENTINELLA-SEGRETA-9f3a1c7d5e2b4a68-NON-DEVE-USCIRE'
@@ -127,7 +129,7 @@ const alSocket = (socket, scrivi, { chiudiTu = false } = {}) =>
     conn.on('close', () => resolve(ricevuto))
   })
 
-test('una corsa riuscita: argomenti, ambiente, cartella e prompt; gli eventi arrivano all ufficio', async () => {
+test('una corsa riuscita: argomenti, ambiente, cartella e prompt; gli eventi arrivano all ufficio', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const dump = path.join(m.radice, 'dump.json')
@@ -178,7 +180,7 @@ test('una corsa riuscita: argomenti, ambiente, cartella e prompt; gli eventi arr
   }
 })
 
-test('senza agente il modello e i limiti sono quelli chiesti, o quelli predefiniti', async () => {
+test('senza agente il modello e i limiti sono quelli chiesti, o quelli predefiniti', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const dump = path.join(m.radice, 'dump.json')
@@ -199,7 +201,7 @@ test('senza agente il modello e i limiti sono quelli chiesti, o quelli predefini
   }
 })
 
-test('le richieste di permesso passano dal sito: consenti una volta, nega, e la corsa continua', async () => {
+test('le richieste di permesso passano dal sito: consenti una volta, nega, e la corsa continua', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const prompt = scenario([
@@ -227,7 +229,7 @@ test('le richieste di permesso passano dal sito: consenti una volta, nega, e la 
   }
 })
 
-test('se nessuno risponde la richiesta scade, è negata e la corsa va avanti', async () => {
+test('se nessuno risponde la richiesta scade, è negata e la corsa va avanti', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({}, 150)
   try {
     const { id } = await m.avvia({ prompt: scenario([{ strumento: 'Bash', input: { command: 'rm -rf /' }, chiedi: true }, { risultato: {} }]) })
@@ -241,7 +243,7 @@ test('se nessuno risponde la richiesta scade, è negata e la corsa va avanti', a
   }
 })
 
-test('al socket si risponde solo a una corsa viva con una richiesta intera; il resto si chiude senza risposta', async () => {
+test('al socket si risponde solo a una corsa viva con una richiesta intera; il resto si chiude senza risposta', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ letturaMs: 250 })
   try {
     const { id } = await m.avvia()
@@ -266,7 +268,7 @@ test('al socket si risponde solo a una corsa viva con una richiesta intera; il r
   }
 })
 
-test('una connessione che cade toglie la richiesta; ogni corsa ha un numero massimo di richieste aperte', async () => {
+test('una connessione che cade toglie la richiesta; ogni corsa ha un numero massimo di richieste aperte', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const { id } = await m.avvia()
@@ -298,7 +300,7 @@ test('una connessione che cade toglie la richiesta; ogni corsa ha un numero mass
   }
 })
 
-test('fermare una corsa: prima con calma, poi con SIGTERM e SIGKILL; i figli di Claude muoiono con lui', async () => {
+test('fermare una corsa: prima con calma, poi con SIGTERM e SIGKILL; i figli di Claude muoiono con lui', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ scalaMs: [150, 400] })
   try {
     const dump = path.join(m.radice, 'dump.json')
@@ -321,7 +323,7 @@ test('fermare una corsa: prima con calma, poi con SIGTERM e SIGKILL; i figli di 
   }
 })
 
-test('uno stop gentile basta a chi ascolta: non serve insistere', async () => {
+test('uno stop gentile basta a chi ascolta: non serve insistere', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const dump = path.join(m.radice, 'dump.json')
@@ -338,7 +340,7 @@ test('uno stop gentile basta a chi ascolta: non serve insistere', async () => {
   }
 })
 
-test('se Claude dice di usare altro da quello che si è chiesto, la corsa si ferma subito', async () => {
+test('se Claude dice di usare altro da quello che si è chiesto, la corsa si ferma subito', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const casi = [
@@ -368,7 +370,7 @@ test('se Claude dice di usare altro da quello che si è chiesto, la corsa si fer
   }
 })
 
-test('senza un system/init che torni, la corsa non lavora: si ferma al primo messaggio', async () => {
+test('senza un system/init che torni, la corsa non lavora: si ferma al primo messaggio', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const dump = path.join(m.radice, 'dump-senza-init.json')
@@ -384,7 +386,7 @@ test('senza un system/init che torni, la corsa non lavora: si ferma al primo mes
   }
 })
 
-test('fermare una corsa toglie subito le sue richieste di permesso; a una corsa in chiusura il socket non risponde', async () => {
+test('fermare una corsa toglie subito le sue richieste di permesso; a una corsa in chiusura il socket non risponde', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const { id } = await m.avvia({ prompt: scenario([{ strumento: 'Bash', input: { command: 'ls' }, chiedi: true }, { attendi: 60_000 }]) })
@@ -400,7 +402,7 @@ test('fermare una corsa toglie subito le sue richieste di permesso; a una corsa 
   }
 })
 
-test('limiti: una sola corsa col piano Pro, tre in tutto; chi parte insieme non li scavalca', async () => {
+test('limiti: una sola corsa col piano Pro, tre in tutto; chi parte insieme non li scavalca', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const rifiuto = valore => valore.status === 'rejected' && valore.reason.status === 429
@@ -427,7 +429,7 @@ test('limiti: una sola corsa col piano Pro, tre in tutto; chi parte insieme non 
   }
 })
 
-test('una corsa che dura troppo si ferma e risulta fallita', async () => {
+test('una corsa che dura troppo si ferma e risulta fallita', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ tempoMaxMs: 300 })
   try {
     const { id } = await m.avvia()
@@ -439,7 +441,7 @@ test('una corsa che dura troppo si ferma e risulta fallita', async () => {
   }
 })
 
-test('quello che Claude lascia in giro muore con lui, anche se la corsa è finita bene', async () => {
+test('quello che Claude lascia in giro muore con lui, anche se la corsa è finita bene', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const figlio = path.join(m.radice, 'figlio.pid')
@@ -452,7 +454,7 @@ test('quello che Claude lascia in giro muore con lui, anche se la corsa è finit
   }
 })
 
-test('senza un risultato la corsa è fallita, con quello che Claude ha detto sull errore, senza segreti', async () => {
+test('senza un risultato la corsa è fallita, con quello che Claude ha detto sull errore, senza segreti', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const { id } = await m.avvia({ prompt: scenario([{ stderr: `boom: token=${SENTINELLA}` }, { esci: 3 }]) })
@@ -469,7 +471,7 @@ test('senza un risultato la corsa è fallita, con quello che Claude ha detto sul
   }
 })
 
-test('un risultato in errore e il limite del piano si leggono nel sito', async () => {
+test('un risultato in errore e il limite del piano si leggono nel sito', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const turni = await m.avvia({ prompt: scenario([{ risultato: { subtype: 'error_max_turns', is_error: true, result: '' } }]) })
@@ -487,7 +489,7 @@ test('un risultato in errore e il limite del piano si leggono nel sito', async (
   }
 })
 
-test('righe che non sono JSON o enormi non fermano la corsa', async () => {
+test('righe che non sono JSON o enormi non fermano la corsa', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const prompt = scenario([
@@ -509,7 +511,7 @@ test('righe che non sono JSON o enormi non fermano la corsa', async () => {
   }
 })
 
-test('una richiesta sbagliata non avvia niente e non occupa nessun posto', async () => {
+test('una richiesta sbagliata non avvia niente e non occupa nessun posto', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   fs.rmSync(path.join(m.configurazioni, 'abbonamento'), { recursive: true })
   try {
@@ -553,7 +555,7 @@ test('una richiesta sbagliata non avvia niente e non occupa nessun posto', async
   }
 })
 
-test('senza il socket delle approvazioni non parte niente; il socket è privato e sparisce alla chiusura', async () => {
+test('senza il socket delle approvazioni non parte niente; il socket è privato e sparisce alla chiusura', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     assert.equal(fs.statSync(m.socket).mode & 0o777, 0o600)
@@ -613,7 +615,7 @@ function connetti(percorso) {
   })
 }
 
-test('un secondo sito non toglie il socket a chi ascolta già; quello lasciato da un sito morto si riprende', async () => {
+test('un secondo sito non toglie il socket a chi ascolta già; quello lasciato da un sito morto si riprende', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   const aperte = []
   try {
@@ -691,7 +693,7 @@ test('chi ascolta già senza blocco (un sito di prima) non si spodesta, e se l a
   }
 })
 
-test('se il sito si ferma, fermaTutte uccide ogni corsa all istante', async () => {
+test('se il sito si ferma, fermaTutte uccide ogni corsa all istante', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const dump = path.join(m.radice, 'dump.json')
@@ -706,7 +708,7 @@ test('se il sito si ferma, fermaTutte uccide ogni corsa all istante', async () =
   }
 })
 
-test('lo stato dei profili: piano, PizzaRouter e le chiavi Anthropic trovate; si ricorda per qualche secondo', async () => {
+test('lo stato dei profili: piano, PizzaRouter e le chiavi Anthropic trovate; si ricorda per qualche secondo', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     fs.writeFileSync(path.join(m.segreti, 'anthropic-lavoro.key'), `${SENTINELLA}\n`, { mode: 0o600 })
@@ -723,7 +725,7 @@ test('lo stato dei profili: piano, PizzaRouter e le chiavi Anthropic trovate; si
   }
 })
 
-test('dove sta claude: la variabile, poi il PATH, poi la cartella dell installer', () => {
+test('dove sta claude: la variabile, poi il PATH, poi la cartella dell installer', { skip: SOLO_POSIX }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trova-'))
   try {
     fs.mkdirSync(path.join(dir, 'bin'))
@@ -737,7 +739,7 @@ test('dove sta claude: la variabile, poi il PATH, poi la cartella dell installer
   }
 })
 
-test('una corsa su una copia isolata lavora sulla copia e non sul progetto; le modifiche si vedono e si tengono in un ramo', async () => {
+test('una corsa su una copia isolata lavora sulla copia e non sul progetto; le modifiche si vedono e si tengono in un ramo', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true })
   try {
     const git = repoGit(m.lavoro)
@@ -773,7 +775,7 @@ test('una corsa su una copia isolata lavora sulla copia e non sul progetto; le m
   }
 })
 
-test('una corsa fermata lascia la copia con quello che aveva fatto', async () => {
+test('una corsa fermata lascia la copia con quello che aveva fatto', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true })
   try {
     repoGit(m.lavoro)
@@ -792,7 +794,7 @@ test('una corsa fermata lascia la copia con quello che aveva fatto', async () =>
   }
 })
 
-test('la copia isolata si rifiuta se non si può fare, e allora non parte niente', async () => {
+test('la copia isolata si rifiuta se non si può fare, e allora non parte niente', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true })
   try {
     await assert.rejects(m.avvia({ copiaIsolata: true }), err => err.status === 409 && /git/.test(err.message))
@@ -809,7 +811,7 @@ test('la copia isolata si rifiuta se non si può fare, e allora non parte niente
   }
 })
 
-test('se le copie stanno in un posto privato la corsa non parte e la copia si toglie', async () => {
+test('se le copie stanno in un posto privato la corsa non parte e la copia si toglie', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true, radiceCopie: path.join('casa', '.config', 'autostrada', 'copie') })
   try {
     repoGit(m.lavoro)
@@ -821,7 +823,7 @@ test('se le copie stanno in un posto privato la corsa non parte e la copia si to
   }
 })
 
-test('senza il modulo delle copie, chiederne una dà un errore chiaro', async () => {
+test('senza il modulo delle copie, chiederne una dà un errore chiaro', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     await assert.rejects(m.avvia({ copiaIsolata: true }), err => err.status === 503 && /copie isolate/.test(err.message))
@@ -831,7 +833,7 @@ test('senza il modulo delle copie, chiederne una dà un errore chiaro', async ()
   }
 })
 
-test('se claude non parte, la copia si toglie', async () => {
+test('se claude non parte, la copia si toglie', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true, claude: path.join(os.tmpdir(), 'non-esiste', 'claude') })
   try {
     repoGit(m.lavoro)
@@ -846,7 +848,7 @@ test('se claude non parte, la copia si toglie', async () => {
   }
 })
 
-test('una corsa finita tiene la copia in uso finché il suo gruppo di processi ha dei membri', async () => {
+test('una corsa finita tiene la copia in uso finché il suo gruppo di processi ha dei membri', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true })
   const kill = process.kill
   let membri = true
@@ -867,7 +869,7 @@ test('una corsa finita tiene la copia in uso finché il suo gruppo di processi h
   }
 })
 
-test('mentre la copia si crea il posto è occupato e nessuna copia si tiene o si scarta; se fallisce tutto si libera', async () => {
+test('mentre la copia si crea il posto è occupato e nessuna copia si tiene o si scarta; se fallisce tutto si libera', { skip: SOLO_POSIX }, async () => {
   const richieste = []
   const lenta = {
     crea: () =>
@@ -896,7 +898,7 @@ test('mentre la copia si crea il posto è occupato e nessuna copia si tiene o si
   }
 })
 
-test('se la cartella del progetto è, nella copia, un collegamento che esce dalla copia, la corsa non parte e la copia si toglie', async () => {
+test('se la cartella del progetto è, nella copia, un collegamento che esce dalla copia, la corsa non parte e la copia si toglie', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true })
   try {
     const fuori = path.join(m.radice, 'fuori')
@@ -924,7 +926,7 @@ const RISERVATO = 'RICHIESTA-RISERVATA-4c1d8e-NON-VA-NEL-REGISTRO'
 /** Aspetta che nel registro ci siano `n` corse (si scrive subito dopo la fine, ma non nello stesso istante). */
 const nelRegistro = (m, n) => aspetta(async () => ((await m.storico.leggi()).length === n ? m.storico.leggi() : false), 6000, `il registro ha ${n} corse`)
 
-test('ogni corsa finita lascia una riga nel registro: consumi, modello, costo e come è finita, mai il testo della richiesta', async () => {
+test('ogni corsa finita lascia una riga nel registro: consumi, modello, costo e come è finita, mai il testo della richiesta', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conStorico: true })
   try {
     const risultato = {
@@ -973,7 +975,7 @@ test('ogni corsa finita lascia una riga nel registro: consumi, modello, costo e 
   }
 })
 
-test('senza modelUsage i consumi vengono da usage; senza niente, nel registro non ci sono consumi', async () => {
+test('senza modelUsage i consumi vengono da usage; senza niente, nel registro non ci sono consumi', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conStorico: true })
   try {
     const a = await m.avvia({ prompt: scenario([{ risultato: { usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 100 } } }]) })
@@ -992,7 +994,7 @@ test('senza modelUsage i consumi vengono da usage; senza niente, nel registro no
   }
 })
 
-test('nel registro una corsa fermata, una fallita e una senza risultato restano con il loro motivo', async () => {
+test('nel registro una corsa fermata, una fallita e una senza risultato restano con il loro motivo', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conStorico: true })
   try {
     const turni = await m.avvia({ prompt: scenario([{ risultato: { subtype: 'error_max_turns', is_error: true, result: '', num_turns: 30, total_cost_usd: 0.3 } }]) })
@@ -1018,7 +1020,7 @@ test('nel registro una corsa fermata, una fallita e una senza risultato restano 
   }
 })
 
-test('nel registro entrano solo sigle: una frase al posto del tipo di errore o del motivo di fine non si scrive; modelUsage vuoto cede a usage', async () => {
+test('nel registro entrano solo sigle: una frase al posto del tipo di errore o del motivo di fine non si scrive; modelUsage vuoto cede a usage', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conStorico: true })
   try {
     const frase = `errore: ${RISERVATO}`
@@ -1036,7 +1038,7 @@ test('nel registro entrano solo sigle: una frase al posto del tipo di errore o d
   }
 })
 
-test('una corsa che dura troppo si ricorda come fallita', async () => {
+test('una corsa che dura troppo si ricorda come fallita', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conStorico: true, tempoMaxMs: 300 })
   try {
     const { id } = await m.avvia()
@@ -1048,7 +1050,7 @@ test('una corsa che dura troppo si ricorda come fallita', async () => {
   }
 })
 
-test('se il registro non si può scrivere la corsa finisce lo stesso', async () => {
+test('se il registro non si può scrivere la corsa finisce lo stesso', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conStorico: true })
   try {
     fs.mkdirSync(path.dirname(path.dirname(m.fileStorico)), { recursive: true })
@@ -1062,7 +1064,7 @@ test('se il registro non si può scrivere la corsa finisce lo stesso', async () 
   }
 })
 
-test('senza registro le corse funzionano come prima', async () => {
+test('senza registro le corse funzionano come prima', { skip: SOLO_POSIX }, async () => {
   const m = await mondo()
   try {
     const { id } = await m.avvia({ prompt: scenario([{ risultato: {} }]) })
@@ -1073,7 +1075,7 @@ test('senza registro le corse funzionano come prima', async () => {
   }
 })
 
-test('una corsa può riaprire la copia isolata di quella di prima (solo da dentro, mai dal corpo della richiesta) e ne vede il lavoro', async () => {
+test('una corsa può riaprire la copia isolata di quella di prima (solo da dentro, mai dal corpo della richiesta) e ne vede il lavoro', { skip: SOLO_POSIX }, async () => {
   const finite = []
   const m = await mondo({ conCopie: true, alTermine: corsa => finite.push([corsa.id, corsa.stato, corsa.copia]) })
   try {
@@ -1104,7 +1106,7 @@ test('una corsa può riaprire la copia isolata di quella di prima (solo da dentr
   }
 })
 
-test('una copia riaperta che sta ancora lavorando non si presta; se la corsa non parte la copia resta (non è sua da scartare)', async () => {
+test('una copia riaperta che sta ancora lavorando non si presta; se la corsa non parte la copia resta (non è sua da scartare)', { skip: SOLO_POSIX }, async () => {
   const m = await mondo({ conCopie: true, attesaCopiaMs: 300 })
   try {
     repoGit(m.lavoro)
@@ -1154,7 +1156,7 @@ test('una copia riaperta che sta ancora lavorando non si presta; se la corsa non
   }
 })
 
-test('chi aspetta la fine di una corsa la trova dopo che avvia è tornata, anche se il processo non parte', async () => {
+test('chi aspetta la fine di una corsa la trova dopo che avvia è tornata, anche se il processo non parte', { skip: SOLO_POSIX }, async () => {
   const ordine = []
   const m = await mondo({ claude: '/non/esiste/claude', alTermine: corsa => ordine.push(`fine:${corsa.stato}`) })
   try {

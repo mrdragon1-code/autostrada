@@ -10,6 +10,8 @@ import { after, before, test } from 'node:test'
 
 import { prenotaSocket } from '../mod/server/esecuzione.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SERVER = path.join(import.meta.dirname, '..', 'mod', 'server', 'server.mjs')
 const FALSO_CLAUDE = path.join(import.meta.dirname, 'fixtures', 'falso-claude.mjs')
 const ENTRA = path.join(import.meta.dirname, '..', 'mod', 'server', 'entra.mjs')
@@ -43,6 +45,7 @@ async function login() {
 }
 
 before(async () => {
+  if (SOLO_POSIX) return
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'autostrada-'))
   brain = path.join(root, 'cervello')
   const claude = path.join(root, 'claude')
@@ -80,6 +83,7 @@ before(async () => {
 })
 
 after(async () => {
+  if (SOLO_POSIX) return
   for (const s of fakeStreams) s.end()
   fakeOpencode.closeAllConnections()
   fakeOpencode.close()
@@ -88,7 +92,7 @@ after(async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
-test('il socket è privato e dà un link che vale una volta', async () => {
+test('il socket è privato e dà un link che vale una volta', { skip: SOLO_POSIX }, async () => {
   assert.equal((await fs.stat(socket)).mode & 0o777, 0o600)
   const { stdout } = spawnSync(process.execPath, [ENTRA, '--stampa'], { env, encoding: 'utf8' })
   const url = stdout.trim()
@@ -97,13 +101,13 @@ test('il socket è privato e dà un link che vale una volta', async () => {
   assert.equal((await fetch(url, { redirect: 'manual' })).status, 401)
 })
 
-test('senza cookie niente dati', async () => {
+test('senza cookie niente dati', { skip: SOLO_POSIX }, async () => {
   assert.equal((await fetch(`${base()}/api/agenti`)).status, 401)
 })
 
 const agentsFile = name => path.join(root, 'claude', 'agents', `${name}.md`)
 
-test('gli agenti di Claude con definizione e dove girano; si cambiano e le voci strane no', async () => {
+test('gli agenti di Claude con definizione e dove girano; si cambiano e le voci strane no', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async () => (await fetch(`${base()}/api/agenti`, { headers: { cookie } })).json()
   const post = (body, origin = base(), rotta = '') =>
@@ -148,7 +152,7 @@ test('gli agenti di Claude con definizione e dove girano; si cambiano e le voci 
   assert.equal((await post({ name: 'revisore', backend: 'piano-claude' })).status, 200)
 })
 
-test('un agente si crea e si elimina (nel cestino) dal sito', async () => {
+test('un agente si crea e si elimina (nel cestino) dal sito', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const post = (rotta, body) => fetch(`${base()}/api/agenti${rotta}`, { method: 'POST', headers: { cookie, origin: base(), 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const names = async () => (await (await fetch(`${base()}/api/agenti`, { headers: { cookie } })).json()).agents.map(a => a.name)
@@ -172,7 +176,7 @@ test('un agente si crea e si elimina (nel cestino) dal sito', async () => {
   assert.ok(!('cuoco' in JSON.parse(await fs.readFile(path.join(brain, 'sistema', 'agenti.json'), 'utf8'))))
 })
 
-test('più salvataggi insieme non si cancellano a vicenda', async () => {
+test('più salvataggi insieme non si cancellano a vicenda', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const names = ['uno', 'due', 'tre', 'quattro']
   const replies = await Promise.all(
@@ -185,13 +189,13 @@ test('più salvataggi insieme non si cancellano a vicenda', async () => {
   for (const name of names) assert.equal(table[name]?.backend, 'pizzarouter')
 })
 
-test('le azioni che servono Claude Code dicono perché non partono', async () => {
+test('le azioni che servono Claude Code dicono perché non partono', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const res = await fetch(`${base()}/api/agents`, { method: 'POST', headers: { cookie, origin: base(), 'content-type': 'application/json' }, body: '{}' })
   assert.equal(res.status, 503)
 })
 
-test('una sessione di Claude Code si collega con il ponte: stessa porta, le azioni le arrivano, e quando se ne va tornano 503', async () => {
+test('una sessione di Claude Code si collega con il ponte: stessa porta, le azioni le arrivano, e quando se ne va tornano 503', { skip: SOLO_POSIX }, async () => {
   const ponte = spawn(process.execPath, [path.join(import.meta.dirname, '..', 'mod', 'server', 'ponte.mjs')], { env, stdio: ['pipe', 'pipe', 'inherit'] })
   const righe = []
   let resto = ''
@@ -239,7 +243,7 @@ function sessione() {
   return { righe, scrivi: m => ponte.stdin.write(`${JSON.stringify(m)}\n`), chiudi: () => (ponte.stdin.end(), uscito) }
 }
 
-test('con due sessioni vale il catalogo della più recente; quando se ne va, il sito lo chiede a quella rimasta', async () => {
+test('con due sessioni vale il catalogo della più recente; quando se ne va, il sito lo chiede a quella rimasta', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const catalogo = async () => (await (await fetch(`${base()}/api/catalog`, { headers: { cookie } })).json())
   const a = sessione()
@@ -266,7 +270,7 @@ test('con due sessioni vale il catalogo della più recente; quando se ne va, il 
   await a.chiudi()
 })
 
-test('una richiesta di permesso di una sessione nel terminale compare nel sito e la scelta torna a quella sessione', async () => {
+test('una richiesta di permesso di una sessione nel terminale compare nel sito e la scelta torna a quella sessione', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const lista = async () => (await (await fetch(`${base()}/api/approvals`, { headers: { cookie } })).json()).approvals
   const decidi = (id, decision) =>
@@ -309,7 +313,7 @@ test('una richiesta di permesso di una sessione nel terminale compare nel sito e
   assert.equal(a.righe.filter(r => r.type === 'permesso-esito').length, 1)
 })
 
-test('il ponte senza sito acceso da solo dice di no ed esce', () => {
+test('il ponte senza sito acceso da solo dice di no ed esce', { skip: SOLO_POSIX }, () => {
   const { status, stdout } = spawnSync(process.execPath, [path.join(import.meta.dirname, '..', 'mod', 'server', 'ponte.mjs')], {
     env: { ...env, AUTOSTRADA_SOCKET: path.join(root, 'nessuno.sock') },
     encoding: 'utf8',
@@ -318,7 +322,7 @@ test('il ponte senza sito acceso da solo dice di no ed esce', () => {
   assert.equal(JSON.parse(stdout).type, 'error')
 })
 
-test('gli eventi di opencode arrivano nell ufficio, anche quelli scritti dopo', async () => {
+test('gli eventi di opencode arrivano nell ufficio, anche quelli scritti dopo', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const file = path.join(brain, '.eventi', 'opencode.jsonl')
   const line = event => `${JSON.stringify(event)}\n`
@@ -331,7 +335,7 @@ test('gli eventi di opencode arrivano nell ufficio, anche quelli scritti dopo', 
   assert.equal(busy.state, 'lavora')
 })
 
-test('si congeda una scrivania e si puliscono i finiti, ma non la principale', async () => {
+test('si congeda una scrivania e si puliscono i finiti, ma non la principale', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const post = (rotta, body = {}) => fetch(`${base()}/api/office/${rotta}`, { method: 'POST', headers: { cookie, origin: base(), 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const ids = async () => (await (await fetch(`${base()}/api/office`, { headers: { cookie } })).json()).agents.map(a => a.id)
@@ -347,7 +351,7 @@ test('si congeda una scrivania e si puliscono i finiti, ma non la principale', a
   assert.ok(!(await ids()).includes('oc-fine'))
 })
 
-test('ricerca, backlink e controlli rispondono dall indice, e seguono le note che cambiano', async () => {
+test('ricerca, backlink e controlli rispondono dall indice, e seguono le note che cambiano', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async url => (await fetch(`${base()}${url}`, { headers: { cookie } })).json()
   const notes = path.join(brain, 'progetti', 'p', 'note')
@@ -382,7 +386,7 @@ test('ricerca, backlink e controlli rispondono dall indice, e seguono le note ch
   assert.equal((await fetch(`${base()}/api/search?q=zucch`)).status, 401)
 })
 
-test('le idee si creano, si valutano e rifiutano i valori fuori misura', async () => {
+test('le idee si creano, si valutano e rifiutano i valori fuori misura', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const post = (url, body, origin = base()) =>
     fetch(`${base()}${url}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -401,7 +405,7 @@ test('le idee si creano, si valutano e rifiutano i valori fuori misura', async (
   assert.equal((await ideas()).find(i => i.path === rel).stato, 'pronta')
 })
 
-test('le approvazioni di opencode arrivano al sito, si decidono con cookie e Origin giusti e mai con "always"', async () => {
+test('le approvazioni di opencode arrivano al sito, si decidono con cookie e Origin giusti e mai con "always"', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async () => (await (await fetch(`${base()}/api/approvals`, { headers: { cookie } })).json()).approvals
   const post = (body, origin = base()) => fetch(`${base()}/api/approvals`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -440,7 +444,7 @@ test('le approvazioni di opencode arrivano al sito, si decidono con cookie e Ori
 
 const scenario = (passi, extra = {}) => JSON.stringify({ passi, ...extra })
 
-test('una corsa di Claude parte dal sito: chiede il permesso nelle approvazioni, compare nell ufficio e si può fermare', async () => {
+test('una corsa di Claude parte dal sito: chiede il permesso nelle approvazioni, compare nell ufficio e si può fermare', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const post = (rotta, body, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -493,7 +497,7 @@ test('una corsa di Claude parte dal sito: chiede il permesso nelle approvazioni,
   assert.deepEqual((await get('/api/approvals')).approvals, [])
 })
 
-test('lo storico: ogni corsa finita resta nel registro con i suoi consumi e i totali, la pagina viene avvisata e la richiesta non si scrive', async () => {
+test('lo storico: ogni corsa finita resta nel registro con i suoi consumi e i totali, la pagina viene avvisata e la richiesta non si scrive', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const RISERVATO = 'RICHIESTA-RISERVATA-5d2f-NON-VA-NEL-REGISTRO'
@@ -545,7 +549,7 @@ test('lo storico: ogni corsa finita resta nel registro con i suoi consumi e i to
   assert.equal(testo.trim().split('\n').length, 3)
 })
 
-test('un secondo sito sullo stesso socket non lo toglie al primo e si ferma', async () => {
+test('un secondo sito sullo stesso socket non lo toglie al primo e si ferma', { skip: SOLO_POSIX }, async () => {
   const altra = await freePort()
   const { status, stderr } = spawnSync(process.execPath, [SERVER], { env: { ...env, AUTOSTRADA_PORT: String(altra) }, encoding: 'utf8', timeout: 20_000 })
   assert.equal(status, 1)
@@ -560,7 +564,7 @@ test('il sito tiene il blocco dei suoi due socket: chi parte insieme a lui non p
   await assert.rejects(() => prenotaSocket(`${socket}.approva`), /ascolta già su questo socket/)
 })
 
-test('se sul percorso del socket c è un file qualunque, il sito non parte e non lo cancella', async () => {
+test('se sul percorso del socket c è un file qualunque, il sito non parte e non lo cancella', { skip: SOLO_POSIX }, async () => {
   const file = path.join(root, 'non-un-socket.sock')
   await fs.writeFile(file, 'dati miei\n')
   const altra = await freePort()
@@ -570,7 +574,7 @@ test('se sul percorso del socket c è un file qualunque, il sito non parte e non
   assert.equal(await fs.readFile(file, 'utf8'), 'dati miei\n')
 })
 
-test('entra non apre niente se dal socket non arriva la risposta di un sito', async () => {
+test('entra non apre niente se dal socket non arriva la risposta di un sito', { skip: SOLO_POSIX }, async () => {
   const esegui = finto =>
     new Promise(resolve => {
       const figlio = spawn(process.execPath, [ENTRA, '--stampa'], { env: { ...env, AUTOSTRADA_SOCKET: finto } })
@@ -595,7 +599,7 @@ test('entra non apre niente se dal socket non arriva la risposta di un sito', as
   }
 })
 
-test('le copie isolate dal sito: la corsa lavora sulla copia, le modifiche si vedono e si tengono o si scartano', async () => {
+test('le copie isolate dal sito: la corsa lavora sulla copia, le modifiche si vedono e si tengono o si scartano', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const stato = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).status
@@ -683,7 +687,7 @@ test('le copie isolate dal sito: la corsa lavora sulla copia, le modifiche si ve
   assert.deepEqual((await get('/api/runs')).runs.filter(r => r.progetto === 'senzaGit'), [])
 })
 
-test('una copia a metà (preparazione interrotta) si vede, non si guarda né si tiene, e si scarta', async () => {
+test('una copia a metà (preparazione interrotta) si vede, non si guarda né si tiene, e si scarta', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const apri = (rotta, body) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin: base(), 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -705,7 +709,7 @@ test('una copia a metà (preparazione interrotta) si vede, non si guarda né si 
   assert.deepEqual(await fs.readdir(radice), [], 'non resta niente sul disco')
 })
 
-test('le regole di rilevamento: si leggono, si provano con l\'anteprima senza salvare, si salvano solo con cookie, Origin ed etag giusti', async () => {
+test('le regole di rilevamento: si leggono, si provano con l\'anteprima senza salvare, si salvano solo con cookie, Origin ed etag giusti', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const intestazioni = (origin = base()) => ({ cookie, origin, 'content-type': 'application/json' })
   const get = async () => (await fetch(`${base()}/api/regole`, { headers: { cookie } })).json()
@@ -749,7 +753,7 @@ test('le regole di rilevamento: si leggono, si provano con l\'anteprima senza sa
   await fs.rm(file)
 })
 
-test('la modalità senza sandbox: le rotte sono protette, e dove il sandbox c\'è (Linux) l\'interruttore non si accende e non si scrive niente', async () => {
+test('la modalità senza sandbox: le rotte sono protette, e dove il sandbox c\'è (Linux) l\'interruttore non si accende e non si scrive niente', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const post = (corpo, origin = base()) => fetch(`${base()}/api/corse/config`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
   const file = path.join(brain, 'sistema', 'corse.json')
@@ -767,7 +771,7 @@ test('la modalità senza sandbox: le rotte sono protette, e dove il sandbox c\'�
   }
 })
 
-test('le correzioni proposte: si leggono, si modificano, si scartano e si ripristinano solo con cookie e Origin giusti; un testo tuo resta anche se il problema sparisce', async () => {
+test('le correzioni proposte: si leggono, si modificano, si scartano e si ripristinano solo con cookie e Origin giusti; un testo tuo resta anche se il problema sparisce', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async () => (await fetch(`${base()}/api/correzioni`, { headers: { cookie } })).json()
   const post = (corpo, origin = base()) => fetch(`${base()}/api/correzioni`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
@@ -812,7 +816,7 @@ test('le correzioni proposte: si leggono, si modificano, si scartano e si ripris
   await fs.rm(file)
 })
 
-test('applicare una correzione dal sito: si vede cosa cambierebbe, si applica solo con Consenti e valori giusti, si annulla, e la scheda cambia di una riga sola', async () => {
+test('applicare una correzione dal sito: si vede cosa cambierebbe, si applica solo con Consenti e valori giusti, si annulla, e la scheda cambia di una riga sola', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const intestazioni = (origin = base()) => ({ cookie, origin, 'content-type': 'application/json' })
   const get = async () => (await fetch(`${base()}/api/correzioni`, { headers: { cookie } })).json()
@@ -922,7 +926,7 @@ test('applicare una correzione dal sito: si vede cosa cambierebbe, si applica so
   }
 })
 
-test('i controlli di un progetto: si vedono dal package.json, il verificatore si crea solo a richiesta, e gli esiti del suo rapporto vanno nel registro (mai «ok» se il rapporto non torna)', async () => {
+test('i controlli di un progetto: si vedono dal package.json, il verificatore si crea solo a richiesta, e gli esiti del suo rapporto vanno nel registro (mai «ok» se il rapporto non torna)', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const post = (rotta, corpo, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
@@ -1015,7 +1019,7 @@ test('i controlli di un progetto: si vedono dal package.json, il verificatore si
   assert.deepEqual((await get('/api/controlli?progetto=verifiche-due')).controlli, [])
 })
 
-test('il ciclo di correzione dal sito: parte solo da errori già visti, lavora in una copia isolata, ricontrolla e finisce «risolto» senza toccare il progetto vero', async () => {
+test('il ciclo di correzione dal sito: parte solo da errori già visti, lavora in una copia isolata, ricontrolla e finisce «risolto» senza toccare il progetto vero', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const post = (rotta, corpo, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
@@ -1119,7 +1123,7 @@ test('il ciclo di correzione dal sito: parte solo da errori già visti, lavora i
   assert.equal((await get('/api/controlli?progetto=ciclo-sabota')).esiti.filter(e => e.corsa !== 'prima').length, 0, 'nessuna verifica è partita')
 })
 
-test('il piano dei compiti dal sito: si propone, si salva, parte solo da un clic e lavora in una sola copia isolata senza toccare il progetto vero', async () => {
+test('il piano dei compiti dal sito: si propone, si salva, parte solo da un clic e lavora in una sola copia isolata senza toccare il progetto vero', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const post = (rotta, corpo, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
@@ -1248,7 +1252,7 @@ test('il piano dei compiti dal sito: si propone, si salva, parte solo da un clic
   }
 })
 
-test('un piano e una verifica dello stesso progetto che partono insieme: parte uno solo', async () => {
+test('un piano e una verifica dello stesso progetto che partono insieme: parte uno solo', { skip: SOLO_POSIX }, async () => {
   const cookie = await login()
   const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
   const post = (rotta, corpo) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin: base(), 'content-type': 'application/json' }, body: JSON.stringify(corpo) })

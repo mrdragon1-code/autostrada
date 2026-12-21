@@ -9,6 +9,8 @@ import { after, test } from 'node:test'
 import { HttpError } from '../mod/server/brain-files.ts'
 import { AGENTE_VERIFICATORE, MAX_RIGA_ESITO, MAX_RIGHE, controlliDaPackage, creaRegistroControlli, creaVerifiche, leggiRapporto, promptVerifica } from '../mod/server/controlli.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const temporanee = []
 after(() => {
@@ -133,7 +135,7 @@ const nuovoRegistro = (onChange) => {
   return { radice, file, registro: creaRegistroControlli({ file, onChange }) }
 }
 
-test('il registro scrive file 600 in cartella 700, legge dal più recente e avvisa chi guarda', async () => {
+test('il registro scrive file 600 in cartella 700, legge dal più recente e avvisa chi guarda', { skip: SOLO_POSIX }, async () => {
   let avvisi = 0
   const { file, registro } = nuovoRegistro(() => avvisi++)
   await registro.registra([esito({ id: 'e000000000001', quando: T0 }), esito({ id: 'e000000000002', quando: T0 + 5000, controllo: 'lint', esito: 'ok', errori: 0, righe: [], ciclo: true })])

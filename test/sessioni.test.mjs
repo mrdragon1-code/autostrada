@@ -9,6 +9,8 @@ import { test } from 'node:test'
 import { scanBrain } from '../mod/server/brain-files.ts'
 import { archiSessioni, indicizzaSessioni, nodoSessione, sessioniDiNota } from '../mod/server/sessioni.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const ID1 = '11111111-aaaa-4bbb-8ccc-222222222222'
 const ID2 = '33333333-aaaa-4bbb-8ccc-444444444444'
@@ -60,7 +62,7 @@ function sessioneBase(m) {
   )
 }
 
-test('l\'indice ha id, titolo oscurato, date e le note e i file toccati; nient\'altro', async () => {
+test('l\'indice ha id, titolo oscurato, date e le note e i file toccati; nient\'altro', { skip: SOLO_POSIX }, async () => {
   const m = mondo()
   sessioneBase(m)
   const { sessioni, completo } = await indicizzaSessioni(m.claude, m.brain)

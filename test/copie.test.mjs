@@ -10,6 +10,8 @@ import { afterEach, beforeEach, test } from 'node:test'
 
 import { createCopie } from '../mod/server/copie.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const eRoot = process.getuid?.() === 0
 
 let base, repo, radice, home, copie
@@ -68,7 +70,7 @@ afterEach(async () => {
   })
 })
 
-test('la copia ha i file dell ultimo commit, senza git, e non tocca il repo', async () => {
+test('la copia ha i file dell ultimo commit, senza git, e non tocca il repo', { skip: SOLO_POSIX }, async () => {
   await scrivi(repo, 'a.txt', 'cambiato e non salvato\n')
   await scrivi(repo, 'segreto.env', 'CHIAVE=1\n')
   const prima = git(repo, 'status', '--porcelain')
@@ -87,7 +89,7 @@ test('la copia ha i file dell ultimo commit, senza git, e non tocca il repo', as
   assert.deepEqual((await copie.elenco()).map(c => c.id), [meta.id])
 })
 
-test('una cartella dentro il repo: la copia ha tutto l albero e il lavoro parte dalla sottocartella', async () => {
+test('una cartella dentro il repo: la copia ha tutto l albero e il lavoro parte dalla sottocartella', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova({}, path.join(repo, 'app'))
   assert.equal(meta.prefisso, 'app')
   assert.equal(cwd, path.join(cartellaCopia(meta), 'app'))
@@ -95,7 +97,7 @@ test('una cartella dentro il repo: la copia ha tutto l albero e il lavoro parte 
   assert.equal(await esiste(path.join(cartellaCopia(meta), 'a.txt')), true)
 })
 
-test('senza un repo git con commit la copia non parte, e non lascia resti', async () => {
+test('senza un repo git con commit la copia non parte, e non lascia resti', { skip: SOLO_POSIX }, async () => {
   const fuori = path.join(base, 'senza-git')
   await fs.mkdir(fuori)
   await rifiuta(nuova({}, fuori), 409, /repo git/)
@@ -106,18 +108,18 @@ test('senza un repo git con commit la copia non parte, e non lascia resti', asyn
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('git mancante: errore chiaro', async () => {
+test('git mancante: errore chiaro', { skip: SOLO_POSIX }, async () => {
   const senzaGit = createCopie({ radice, home, git: path.join(base, 'non-esiste') })
   await rifiuta(senzaGit.crea({ progetto: 'uno', cartella: repo, attivita: 'x' }), 503, /git/)
 })
 
-test('un progetto troppo grande per la copia si rifiuta e si ripulisce', async () => {
+test('un progetto troppo grande per la copia si rifiuta e si ripulisce', { skip: SOLO_POSIX }, async () => {
   const stretto = createCopie({ radice, home, limiti: { fileCopia: 3 } })
   await rifiuta(stretto.crea({ progetto: 'uno', cartella: repo, attivita: 'x' }), 413, /troppo grande/)
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('un tetto alle copie contemporanee', async () => {
+test('un tetto alle copie contemporanee', { skip: SOLO_POSIX }, async () => {
   const due = createCopie({ radice, home, limiti: { copie: 2 } })
   const a = await due.crea({ progetto: 'uno', cartella: repo, attivita: 'a' })
   await due.crea({ progetto: 'uno', cartella: repo, attivita: 'b' })
@@ -126,7 +128,7 @@ test('un tetto alle copie contemporanee', async () => {
   await due.crea({ progetto: 'uno', cartella: repo, attivita: 'd' })
 })
 
-test('modifiche: cambiati, nuovi, cancellati, nomi strani, binari e collegamenti', async () => {
+test('modifiche: cambiati, nuovi, cancellati, nomi strani, binari e collegamenti', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   assert.deepEqual((await copie.modifiche(meta.id)).file, [])
   await fs.appendFile(path.join(cwd, 'a.txt'), 'tre\n')
@@ -165,7 +167,7 @@ test('modifiche: cambiati, nuovi, cancellati, nomi strani, binari e collegamenti
   assert.equal(file.length, 10)
 })
 
-test('patch: il testo di un file, i collegamenti non si seguono, i percorsi strani si rifiutano', async () => {
+test('patch: il testo di un file, i collegamenti non si seguono, i percorsi strani si rifiutano', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await fs.appendFile(path.join(cwd, 'a.txt'), 'tre\n')
   await scrivi(cwd, 'nuovo.txt', 'ciao\n')
@@ -191,7 +193,7 @@ test('patch: il testo di un file, i collegamenti non si seguono, i percorsi stra
   }
 })
 
-test('patch: un file molto lungo si taglia a una riga intera', async () => {
+test('patch: un file molto lungo si taglia a una riga intera', { skip: SOLO_POSIX }, async () => {
   const corto = createCopie({ radice, home, limiti: { bytePatch: 300 } })
   const { meta, cwd } = await corto.crea({ progetto: 'uno', cartella: repo, attivita: 'x' })
   await scrivi(cwd, 'lungo.txt', Array.from({ length: 200 }, (_, i) => `riga numero ${i}`).join('\n') + '\n')
@@ -202,14 +204,14 @@ test('patch: un file molto lungo si taglia a una riga intera', async () => {
   assert.equal(patch.testo.includes('\0'), false)
 })
 
-test('patch: le chiavi nei file si oscurano', async () => {
+test('patch: le chiavi nei file si oscurano', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'config.txt', 'token = sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH\n')
   const patch = await copie.patch(meta.id, 'config.txt')
   assert.doesNotMatch(patch.testo, /abcdefghijklmnopqrstuvwxyz0123456789/)
 })
 
-test('con più file di quelli che si mostrano, si dice', async () => {
+test('con più file di quelli che si mostrano, si dice', { skip: SOLO_POSIX }, async () => {
   const stretto = createCopie({ radice, home, limiti: { fileElenco: 2 } })
   const { meta, cwd } = await stretto.crea({ progetto: 'uno', cartella: repo, attivita: 'x' })
   for (const nome of ['n1', 'n2', 'n3']) await scrivi(cwd, nome, 'x\n')
@@ -219,7 +221,7 @@ test('con più file di quelli che si mostrano, si dice', async () => {
   await rifiuta(stretto.tieni(meta.id), 413, /troppe/)
 })
 
-test('un repo git dentro la copia si vede, e non si tiene', async () => {
+test('un repo git dentro la copia si vede, e non si tiene', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await fs.mkdir(path.join(cwd, 'dentro'))
   git(path.join(cwd, 'dentro'), 'init', '-q')
@@ -229,7 +231,7 @@ test('un repo git dentro la copia si vede, e non si tiene', async () => {
   assert.equal(await esiste(cartellaCopia(meta)), true)
 })
 
-test('un file speciale al posto di uno del progetto non blocca la vista, e impedisce di tenere', async () => {
+test('un file speciale al posto di uno del progetto non blocca la vista, e impedisce di tenere', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'ok.txt', 'ok\n')
   await fs.appendFile(path.join(cwd, 'm.py'), 'y = 2\n')
@@ -246,7 +248,7 @@ test('un file speciale al posto di uno del progetto non blocca la vista, e imped
   assert.equal(await esiste(path.join(cwd, 'ok.txt')), true)
 })
 
-test('un file speciale nuovo non è un file del progetto: non si vede e non si tiene', async () => {
+test('un file speciale nuovo non è un file del progetto: non si vede e non si tiene', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'ok.txt', 'ok\n')
   execFileSync('mkfifo', [path.join(cwd, 'tubo')])
@@ -255,7 +257,7 @@ test('un file speciale nuovo non è un file del progetto: non si vede e non si t
   assert.equal(git(repo, 'ls-tree', '-r', '--name-only', commit).split('\n').includes('tubo'), false)
 })
 
-test('una modifica della stessa lunghezza, fatta subito dopo la copia, si vede e si tiene anche guardandola il secondo dopo', async () => {
+test('una modifica della stessa lunghezza, fatta subito dopo la copia, si vede e si tiene anche guardandola il secondo dopo', { skip: SOLO_POSIX }, async () => {
   const secondo = () => Math.floor(Date.now() / 1000)
   let copia
   for (let prova = 0; prova < 10 && !copia; prova++) {
@@ -274,7 +276,7 @@ test('una modifica della stessa lunghezza, fatta subito dopo la copia, si vede e
   assert.equal(git(repo, 'show', `${tenuta.commit}:m.py`), 'x = 2')
 })
 
-test('tenere: un ramo nel repo con le modifiche, e la copia sparisce', async () => {
+test('tenere: un ramo nel repo con le modifiche, e la copia sparisce', { skip: SOLO_POSIX }, async () => {
   const testaPrima = git(repo, 'rev-parse', 'HEAD')
   const rami = git(repo, 'branch', '--list')
   const { meta, cwd } = await nuova({ attivita: '\n  Sistema   il file \nsecondo rigo' })
@@ -310,7 +312,7 @@ test('tenere: un ramo nel repo con le modifiche, e la copia sparisce', async () 
   await rifiuta(copie.tieni(meta.id), 404, /non trovata/)
 })
 
-test('tenere senza un nome in git: usa quello di Autostrada', async () => {
+test('tenere senza un nome in git: usa quello di Autostrada', { skip: SOLO_POSIX }, async () => {
   await fs.rm(path.join(home, '.gitconfig'))
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'x.txt', 'x\n')
@@ -318,7 +320,7 @@ test('tenere senza un nome in git: usa quello di Autostrada', async () => {
   assert.equal(git(repo, 'log', '-1', '--format=%an|%ae', commit), 'Autostrada|autostrada@localhost')
 })
 
-test('tenere senza modifiche, o con il ramo già preso, non fa niente e la copia resta', async () => {
+test('tenere senza modifiche, o con il ramo già preso, non fa niente e la copia resta', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await rifiuta(copie.tieni(meta.id), 409, /nessuna modifica|non ha modifiche/)
   await scrivi(cwd, 'x.txt', 'x\n')
@@ -328,14 +330,14 @@ test('tenere senza modifiche, o con il ramo già preso, non fa niente e la copia
   assert.equal((await copie.modifiche(meta.id)).file.length, 1)
 })
 
-test('un file troppo grande non si tiene da qui', async () => {
+test('un file troppo grande non si tiene da qui', { skip: SOLO_POSIX }, async () => {
   const piccolo = createCopie({ radice, home, limiti: { byteFile: 10 } })
   const { meta, cwd } = await piccolo.crea({ progetto: 'uno', cartella: repo, attivita: 'x' })
   await scrivi(cwd, 'grande.txt', 'x'.repeat(100))
   await rifiuta(piccolo.tieni(meta.id), 413, /troppo grande/)
 })
 
-test('tenere due volte insieme: una sola riesce', async () => {
+test('tenere due volte insieme: una sola riesce', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'x.txt', 'x\n')
   const esiti = await Promise.allSettled([copie.tieni(meta.id), copie.tieni(meta.id)])
@@ -343,7 +345,7 @@ test('tenere due volte insieme: una sola riesce', async () => {
   assert.equal(esiti.find(e => e.status === 'rejected').reason.status, 404)
 })
 
-test('scartare toglie la copia e il suo git, anche con cartelle in sola lettura', async () => {
+test('scartare toglie la copia e il suo git, anche con cartelle in sola lettura', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'cache/mod/x.go', 'package x\n')
   await fs.chmod(path.join(cwd, 'cache', 'mod'), 0o500)
@@ -354,7 +356,7 @@ test('scartare toglie la copia e il suo git, anche con cartelle in sola lettura'
   for (const strano of ['', '../x', 'abc', 5, undefined, '0123456789abcdeg']) await rifiuta(copie.scarta(strano), 404)
 })
 
-test('scartare funziona anche se la scheda è rotta', async () => {
+test('scartare funziona anche se la scheda è rotta', { skip: SOLO_POSIX }, async () => {
   const { meta } = await nuova()
   await fs.writeFile(path.join(radice, `${meta.id}.json`), '{non è json')
   assert.deepEqual(await copie.elenco(), [])
@@ -362,7 +364,7 @@ test('scartare funziona anche se la scheda è rotta', async () => {
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('l elenco mostra le copie dalla più recente, ignora le schede che non quadrano', async () => {
+test('l elenco mostra le copie dalla più recente, ignora le schede che non quadrano', { skip: SOLO_POSIX }, async () => {
   const a = await nuova({ attivita: 'prima' })
   await new Promise(resolve => setTimeout(resolve, 5))
   const b = await nuova({ attivita: 'seconda' })
@@ -373,7 +375,7 @@ test('l elenco mostra le copie dalla più recente, ignora le schede che non quad
   assert.equal(elenco[0].repo, repo)
 })
 
-test('una scheda con un ramo o un percorso diversi da quelli attesi non si usa', async () => {
+test('una scheda con un ramo o un percorso diversi da quelli attesi non si usa', { skip: SOLO_POSIX }, async () => {
   const { meta } = await nuova()
   const scheda = path.join(radice, `${meta.id}.json`)
   const originale = JSON.parse(await fs.readFile(scheda, 'utf8'))
@@ -383,7 +385,7 @@ test('una scheda con un ramo o un percorso diversi da quelli attesi non si usa',
   }
 })
 
-test('quello che scrive l agente non fa partire niente: filtri, .git suo, monitor, hook, programmi di confronto', async () => {
+test('quello che scrive l agente non fa partire niente: filtri, .git suo, monitor, hook, programmi di confronto', { skip: SOLO_POSIX }, async () => {
   const trappola = path.join(base, 'trappola.sh')
   const marcatore = path.join(base, 'MARCATORE')
   await fs.writeFile(trappola, `#!/bin/sh\ntouch ${marcatore}\ncat\n`, { mode: 0o755 })
@@ -428,7 +430,7 @@ test('quello che scrive l agente non fa partire niente: filtri, .git suo, monito
   assert.equal(git(repo, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'main'))
 })
 
-test('le regole di fine riga del repo non creano differenze che non ci sono', async () => {
+test('le regole di fine riga del repo non creano differenze che non ci sono', { skip: SOLO_POSIX }, async () => {
   await scrivi(repo, '.gitattributes', '*.txt text eol=crlf\n*.py text eol=lf\n')
   git(repo, 'add', '-A')
   git(repo, 'commit', '-q', '-m', 'eol')
@@ -439,7 +441,7 @@ test('le regole di fine riga del repo non creano differenze che non ci sono', as
   assert.deepEqual(file.map(f => `${f.stato}:${f.path}`), ['nuovo:nuovo.txt'])
 })
 
-test('un file che diventa cartella, e una cartella che diventa file', async () => {
+test('un file che diventa cartella, e una cartella che diventa file', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await fs.rm(path.join(cwd, 'a.txt'))
   await scrivi(cwd, 'a.txt/dentro.txt', 'x\n')
@@ -456,7 +458,7 @@ test('un file che diventa cartella, e una cartella che diventa file', async () =
   assert.equal(git(repo, 'show', `${commit}:src`), 'ora sono un file')
 })
 
-test('il repo con un ramo che si chiama come la copia: il suo ramo non si tocca', async () => {
+test('il repo con un ramo che si chiama come la copia: il suo ramo non si tocca', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'x.txt', 'x\n')
   git(repo, 'branch', meta.ramo)
@@ -465,7 +467,7 @@ test('il repo con un ramo che si chiama come la copia: il suo ramo non si tocca'
   assert.equal(git(repo, 'rev-parse', meta.ramo), prima)
 })
 
-test('un repo SHA-256 si copia e si tiene', async t => {
+test('un repo SHA-256 si copia e si tiene', { skip: SOLO_POSIX }, async t => {
   const sha256 = path.join(base, 'repo256')
   await fs.mkdir(sha256)
   try {
@@ -485,7 +487,7 @@ test('un repo SHA-256 si copia e si tiene', async t => {
   assert.equal(git(sha256, 'show', `${commit}:a.txt`), 'uno\ndue')
 })
 
-test('nomi strani: che iniziano con un trattino, con a capo, virgolette e UTF-8, e un file vuoto', async () => {
+test('nomi strani: che iniziano con un trattino, con a capo, virgolette e UTF-8, e un file vuoto', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   const nomi = ['-rf', '--help', 'a\nb', 'é"q\\r.txt', 'vuoto']
   for (const nome of nomi.slice(0, 4)) await scrivi(cwd, nome, 'x\n')
@@ -499,13 +501,13 @@ test('nomi strani: che iniziano con un trattino, con a capo, virgolette e UTF-8,
   assert.deepEqual(git(repo, 'ls-tree', '-r', '--name-only', '-z', commit).split('\0').filter(n => nomi.includes(n)).sort(), [...nomi].sort())
 })
 
-test('un file con lo stesso nome del commit di partenza non rompe il confronto', async () => {
+test('un file con lo stesso nome del commit di partenza non rompe il confronto', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, meta.base, 'x\n')
   assert.deepEqual((await copie.modifiche(meta.id)).file.map(f => f.path), [meta.base])
 })
 
-test('un nome che git rifiuta (.GIT, GIT~1, un .gitmodules collegamento) non rompe la vista e non si tiene', async () => {
+test('un nome che git rifiuta (.GIT, GIT~1, un .gitmodules collegamento) non rompe la vista e non si tiene', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'ok.txt', 'ok\n')
   await scrivi(cwd, '.GIT/x', 'x\n')
@@ -517,7 +519,7 @@ test('un nome che git rifiuta (.GIT, GIT~1, un .gitmodules collegamento) non rom
   await rifiuta(copie.tieni(meta.id), 409, /file speciale/)
 })
 
-test('un collegamento fisico a un file di fuori non si legge e non si tiene', async () => {
+test('un collegamento fisico a un file di fuori non si legge e non si tiene', { skip: SOLO_POSIX }, async () => {
   const segreto = path.join(base, 'segreto')
   await fs.writeFile(segreto, 'CONTENUTO-PRIVATO\n')
   const { meta, cwd } = await nuova()
@@ -531,7 +533,7 @@ test('un collegamento fisico a un file di fuori non si legge e non si tiene', as
   assert.deepEqual(git(repo, 'branch', '--list', 'autostrada/*'), '')
 })
 
-test('un file illeggibile, o dentro una cartella resa inaccessibile, non rompe la vista né sembra cancellato', { skip: eRoot && 'da root i permessi non limitano' }, async () => {
+test('un file illeggibile, o dentro una cartella resa inaccessibile, non rompe la vista né sembra cancellato', { skip: SOLO_POSIX || (eRoot && 'da root i permessi non limitano') }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'nuovo.txt', 'x\n')
   await fs.chmod(path.join(cwd, 'nuovo.txt'), 0)
@@ -547,7 +549,7 @@ test('un file illeggibile, o dentro una cartella resa inaccessibile, non rompe l
   }
 })
 
-test('una cartella sostituita da un collegamento: i suoi file risultano tolti, anche se nella destinazione ce ne sono di uguali', async () => {
+test('una cartella sostituita da un collegamento: i suoi file risultano tolti, anche se nella destinazione ce ne sono di uguali', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   const fuori = path.join(base, 'fuori')
   await scrivi(fuori, 'y.c', 'int y;\n')
@@ -557,7 +559,7 @@ test('una cartella sostituita da un collegamento: i suoi file risultano tolti, a
   assert.deepEqual(file.map(f => `${f.stato}:${f.path}`), ['nuovo:src', 'cancellato:src/y.c'].sort((a, b) => (a.split(':')[1] < b.split(':')[1] ? -1 : 1)))
 })
 
-test('un sottomodulo resta com era: un repo messo dall agente nella sua cartella non entra nel ramo e non fa partire niente', async () => {
+test('un sottomodulo resta com era: un repo messo dall agente nella sua cartella non entra nel ramo e non fa partire niente', { skip: SOLO_POSIX }, async () => {
   const sub = path.join(base, 'repo-con-sottomodulo')
   await fs.mkdir(sub)
   git(sub, 'init', '-q', '-b', 'main')
@@ -583,7 +585,7 @@ test('un sottomodulo resta com era: un repo messo dall agente nella sua cartella
   assert.equal(await esiste(marcatore), false)
 })
 
-test('il progetto raggiunto con un collegamento si copia, e uno che non esiste si dice', async () => {
+test('il progetto raggiunto con un collegamento si copia, e uno che non esiste si dice', { skip: SOLO_POSIX }, async () => {
   const collegamento = path.join(base, 'collegamento-al-progetto')
   await fs.symlink(repo, collegamento)
   const { meta } = await nuova({}, collegamento)
@@ -591,7 +593,7 @@ test('il progetto raggiunto con un collegamento si copia, e uno che non esiste s
   await rifiuta(nuova({}, path.join(base, 'non-esiste')), 409, /non esiste/)
 })
 
-test('il repo sparito prima di tenere: errore chiaro, la copia resta', async () => {
+test('il repo sparito prima di tenere: errore chiaro, la copia resta', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   await scrivi(cwd, 'x.txt', 'x\n')
   await fs.rename(repo, path.join(base, 'spostato'))
@@ -599,14 +601,14 @@ test('il repo sparito prima di tenere: errore chiaro, la copia resta', async () 
   assert.equal(await esiste(path.join(cwd, 'x.txt')), true)
 })
 
-test('i file della copia sono privati: git 0700, scheda 0600', async () => {
+test('i file della copia sono privati: git 0700, scheda 0600', { skip: SOLO_POSIX }, async () => {
   const { meta } = await nuova()
   assert.equal((await fs.stat(path.join(radice, `${meta.id}.git`))).mode & 0o777, 0o700)
   assert.equal((await fs.stat(path.join(radice, `${meta.id}.json`))).mode & 0o777, 0o600)
   assert.equal((await fs.stat(path.join(radice, meta.id))).mode & 0o777, 0o700)
 })
 
-test('crearne tante insieme non supera il tetto', async () => {
+test('crearne tante insieme non supera il tetto', { skip: SOLO_POSIX }, async () => {
   const due = createCopie({ radice, home, limiti: { copie: 2 } })
   const esiti = await Promise.allSettled([1, 2, 3, 4].map(n => due.crea({ progetto: 'uno', cartella: repo, attivita: `n${n}` })))
   assert.equal(esiti.filter(e => e.status === 'fulfilled').length, 2)
@@ -614,7 +616,7 @@ test('crearne tante insieme non supera il tetto', async () => {
   assert.equal((await due.elenco()).length, 2)
 })
 
-test('le modifiche da tenere hanno un tetto di dimensione complessiva', async () => {
+test('le modifiche da tenere hanno un tetto di dimensione complessiva', { skip: SOLO_POSIX }, async () => {
   const stretto = createCopie({ radice, home, limiti: { byteCopia: 100 } })
   const { meta, cwd } = await stretto.crea({ progetto: 'uno', cartella: repo, attivita: 'x' })
   await scrivi(cwd, 'a.dat', 'x'.repeat(60))
@@ -628,7 +630,7 @@ const gitFinto = async (comando, corpo) => {
   return finto
 }
 
-test('un git che ci mette troppo si ferma insieme a quello che ha avviato, e non lascia resti', async () => {
+test('un git che ci mette troppo si ferma insieme a quello che ha avviato, e non lascia resti', { skip: SOLO_POSIX }, async () => {
   const lento = createCopie({ radice, home, git: await gitFinto('ls-tree', 'sleep 30 & wait'), limiti: { attesaMs: 300 } })
   const inizio = Date.now()
   await rifiuta(lento.crea({ progetto: 'uno', cartella: repo, attivita: 'x' }), 504, /troppo/)
@@ -636,20 +638,20 @@ test('un git che ci mette troppo si ferma insieme a quello che ha avviato, e non
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('un elenco di git troppo lungo si ferma, e non lascia resti', async () => {
+test('un elenco di git troppo lungo si ferma, e non lascia resti', { skip: SOLO_POSIX }, async () => {
   const corto = createCopie({ radice, home, limiti: { byteElenco: 20 } })
   await rifiuta(corto.crea({ progetto: 'uno', cartella: repo, attivita: 'x' }), 413, /troppi dati/)
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('scartare toglie anche un albero più profondo di PATH_MAX', async () => {
+test('scartare toglie anche un albero più profondo di PATH_MAX', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   execFileSync(process.execPath, ['-e', "process.chdir(process.argv[1]); for (let i = 0; i < 6000; i++) { require('node:fs').mkdirSync('xxxxxxxxxx'); process.chdir('xxxxxxxxxx') }", cwd])
   await copie.scarta(meta.id)
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('scartare toglie un albero più profondo di PATH_MAX anche se in mezzo ci sono cartelle chiuse o in sola lettura', async () => {
+test('scartare toglie un albero più profondo di PATH_MAX anche se in mezzo ci sono cartelle chiuse o in sola lettura', { skip: SOLO_POSIX }, async () => {
   const { meta, cwd } = await nuova()
   const costruisci = `
     const fs = require('node:fs')
@@ -662,7 +664,7 @@ test('scartare toglie un albero più profondo di PATH_MAX anche se in mezzo ci s
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('una copia non ancora pronta si vede nell elenco ma non si guarda né si tiene, solo si scarta', async () => {
+test('una copia non ancora pronta si vede nell elenco ma non si guarda né si tiene, solo si scarta', { skip: SOLO_POSIX }, async () => {
   const lenta = createCopie({ radice, home, git: await gitFinto('checkout-index', 'sleep 1; exec git "$@"') })
   const creazione = lenta.crea({ progetto: 'uno', cartella: repo, attivita: 'x' })
   let id
@@ -683,7 +685,7 @@ test('una copia non ancora pronta si vede nell elenco ma non si guarda né si ti
   assert.equal(await esiste(path.join(cwd, 'a.txt')), true)
 })
 
-test('una copia rimasta a metà (preparazione interrotta) si ritrova nell elenco e si scarta', async () => {
+test('una copia rimasta a metà (preparazione interrotta) si ritrova nell elenco e si scarta', { skip: SOLO_POSIX }, async () => {
   const { meta } = await nuova()
   const scheda = path.join(radice, `${meta.id}.json`)
   await fs.writeFile(scheda, JSON.stringify({ ...JSON.parse(await fs.readFile(scheda, 'utf8')), completa: false }))
@@ -693,7 +695,7 @@ test('una copia rimasta a metà (preparazione interrotta) si ritrova nell elenco
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('scartare una copia mentre la si prepara: la scheda non risorge', async () => {
+test('scartare una copia mentre la si prepara: la scheda non risorge', { skip: SOLO_POSIX }, async () => {
   const lenta = createCopie({ radice, home, git: await gitFinto('checkout-index', 'sleep 1; exec git "$@"') })
   const creazione = lenta.crea({ progetto: 'uno', cartella: repo, attivita: 'x' })
   let id
@@ -706,7 +708,7 @@ test('scartare una copia mentre la si prepara: la scheda non risorge', async () 
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('una scheda di prima del campo «completa» si vede nell elenco come non pronta, e si scarta', async () => {
+test('una scheda di prima del campo «completa» si vede nell elenco come non pronta, e si scarta', { skip: SOLO_POSIX }, async () => {
   const { meta } = await nuova()
   const scheda = path.join(radice, `${meta.id}.json`)
   const { completa, ...vecchia } = JSON.parse(await fs.readFile(scheda, 'utf8'))
@@ -717,7 +719,7 @@ test('una scheda di prima del campo «completa» si vede nell elenco come non pr
   assert.deepEqual(await fs.readdir(radice), [])
 })
 
-test('apri: una copia che c’è già, solo se completa e dello stesso progetto; la stessa cartella di lavoro di prima, senza toccare niente', async () => {
+test('apri: una copia che c’è già, solo se completa e dello stesso progetto; la stessa cartella di lavoro di prima, senza toccare niente', { skip: SOLO_POSIX }, async () => {
   const a = await nuova()
   const aperta = await copie.apri(a.meta.id, 'uno')
   assert.deepEqual([aperta.meta.id, aperta.cwd, aperta.radice, aperta.cartellaCopia], [a.meta.id, a.cwd, a.radice, a.cartellaCopia])

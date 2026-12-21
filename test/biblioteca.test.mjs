@@ -13,6 +13,8 @@ import { validaStato } from '../mod/hooks/biblioteca.ts'
 import { scanBrain } from '../mod/server/brain-files.ts'
 import { leggiVault } from '../mod/server/vault.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const temporanee = []
 after(() => {
@@ -89,7 +91,7 @@ test('senza vault non si scrive né si crea niente', async () => {
   assert.equal(fs.existsSync(biblioteca), false)
 })
 
-test('un vault: indice e cataloghi con titolo, descrizione, percorso; mai il corpo; permessi 600; il vault non cambia', async () => {
+test('un vault: indice e cataloghi con titolo, descrizione, percorso; mai il corpo; permessi 600; il vault non cambia', { skip: SOLO_POSIX }, async () => {
   const { casa, brain, scrivi, configura, biblioteca } = mondo()
   const gruppo = (nome, parole, n) => {
     for (let i = 0; i < n; i++)
@@ -121,7 +123,7 @@ test('un vault: indice e cataloghi con titolo, descrizione, percorso; mai il cor
   assert.deepEqual(await scanBrain(brain).then(s => ({ utente: s.utente.length, progetti: s.projects.length })), { utente: 0, progetti: 0 })
 })
 
-test('1951 note: tutto in pochi secondi; la seconda volta e un\'altra istanza non riscrivono niente', async () => {
+test('1951 note: tutto in pochi secondi; la seconda volta e un\'altra istanza non riscrivono niente', { skip: SOLO_POSIX }, async () => {
   const { casa, brain, scrivi: scrivi_, configura, biblioteca } = mondo()
   // 1950 note più quella con i segreti: sotto il tetto di 2000 note per vault.
   vaultGrande(scrivi_, { argomenti: 39 })
@@ -323,7 +325,7 @@ test('un vault tolto dalla configurazione lascia la biblioteca vuota; i file che
   assert.equal(fs.readlinkSync(path.join(biblioteca, 'collegamento')), os.tmpdir())
 })
 
-test('il sito scrive la biblioteca da solo all\'avvio, e le pagine aperte non ricevono un avviso «brain» per questo', async () => {
+test('il sito scrive la biblioteca da solo all\'avvio, e le pagine aperte non ricevono un avviso «brain» per questo', { skip: SOLO_POSIX }, async () => {
   const { casa, brain, scrivi: scrivi_, configura, biblioteca } = mondo()
   for (let i = 0; i < 12; i++) scrivi_(`Documenti/Vault/n${i}.md`, `# Voce ${i}\nuno due tre quattro [[Voce ${(i + 1) % 12}]] [[Voce ${(i + 2) % 12}]]\n`)
   configura(['~/Documenti/Vault'])
@@ -403,7 +405,7 @@ function vaultMedio(scrivi_, configura) {
   configura(['~/Documenti/Vault'])
 }
 
-test('lo stato si scrive con permessi 600, e quello che c\'è scritto decide gli id: rinominare uno scaffale lì lo rinomina nei cataloghi', async () => {
+test('lo stato si scrive con permessi 600, e quello che c\'è scritto decide gli id: rinominare uno scaffale lì lo rinomina nei cataloghi', { skip: SOLO_POSIX }, async () => {
   const { casa, brain, scrivi: scrivi_, configura, biblioteca } = mondo()
   vaultMedio(scrivi_, configura)
   const b = creaBiblioteca(brain, casa)
@@ -452,7 +454,7 @@ test('due note in più (1%): stessi scaffali con gli stessi id, si riscrivono so
   assert.equal(stato.base, 150)
 })
 
-test('uno stato manomesso (troncato, non JSON, campi di ogni tipo) non rompe niente: la biblioteca esce in regola e lo stato torna valido', async () => {
+test('uno stato manomesso (troncato, non JSON, campi di ogni tipo) non rompe niente: la biblioteca esce in regola e lo stato torna valido', { skip: SOLO_POSIX }, async () => {
   const { casa, brain, scrivi: scrivi_, configura, biblioteca } = mondo()
   vaultMedio(scrivi_, configura)
   await creaBiblioteca(brain, casa).aggiorna()

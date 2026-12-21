@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
-import { chiediLink, linkValido, sessioneGrafica } from './sito.ts'
+import { chiediLink, comandoSito, linkValido, sessioneGrafica } from './sito.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'sito-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -34,4 +34,21 @@ test('il link si chiede al comando e un comando che fallisce o risponde altro d�
   await expect(chiediLink(script('ko', 'exit 1'))).rejects.toThrow('non è acceso')
   await expect(chiediLink(script('altro', 'echo http://evil.example/'))).rejects.toThrow('non è acceso')
   await expect(chiediLink(join(dir, 'non-esiste'))).rejects.toThrow('non è acceso')
+})
+
+test('il comando del sito: su Linux quello in ~/.local/bin, su Windows node con entra.mjs (un .cmd senza shell non parte)', () => {
+  expect(comandoSito({ windows: false, trovaEseguibile: () => undefined }, '/home/x')).toEqual({ file: join('/home/x', '.local', 'bin', 'autostrada-sito'), args: [] })
+  const w = comandoSito({ windows: true, trovaEseguibile: nome => `C:\\nodejs\\${nome}.exe` })
+  expect(w.file).toBe('C:\\nodejs\\node.exe')
+  expect(w.args).toHaveLength(1)
+  expect(basename(w.args[0] ?? '')).toBe('entra.mjs')
+  expect(existsSync(w.args[0] ?? '')).toBe(true)
+  expect(comandoSito({ windows: true, trovaEseguibile: () => undefined }).file).toBe('node')
+})
+
+test('chiediLink accetta anche un comando con argomenti: li passa prima di --stampa', async () => {
+  const file = join(dir, 'con-argomenti')
+  writeFileSync(file, '#!/bin/sh\necho "http://127.0.0.1:1234/?c=$1"\n')
+  chmodSync(file, 0o755)
+  expect(await chiediLink({ file, args: ['abc'] })).toBe('http://127.0.0.1:1234/?c=abc')
 })

@@ -13,6 +13,8 @@ import { relevant, toNote } from '../mod/hooks/notes.ts'
 import { creaBiblioteca } from '../mod/server/biblioteca.ts'
 import { chiama, installa } from '../mod/server/chat-mcp.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SERVER = fileURLToPath(new URL('../mod/server/chat-mcp.ts', import.meta.url))
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 
@@ -366,7 +368,7 @@ test('una configurazione illeggibile resta com’è; se manca viene creata', asy
   assert.deepEqual(JSON.parse(fs.readFileSync(nuova, 'utf8')), { mcpServers: { 'autostrada-chat': voce } })
 })
 
-test('collegate: note vicine con il motivo e sessioni in cui la nota è stata scritta; niente segreti, niente percorsi fuori dalle note', async () => {
+test('collegate: note vicine con il motivo e sessioni in cui la nota è stata scritta; niente segreti, niente percorsi fuori dalle note', { skip: SOLO_POSIX }, async () => {
   const dove = mondo()
   scrivi(dove.brain, 'progetti/uno/note/rete.md', nota('Rete interna', 'la rete dell’ufficio', 'Vedi [[Come si compila]] e [[Accesso al database]].'))
   const id = '55555555-aaaa-4bbb-8ccc-666666666666'

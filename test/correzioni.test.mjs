@@ -8,6 +8,8 @@ import { after, test } from 'node:test'
 import { HttpError } from '../mod/server/brain-files.ts'
 import { MAX_TESTO_CORREZIONE, creaCorrezioni } from '../mod/server/correzioni.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const temporanee = []
 after(() => {
@@ -24,7 +26,7 @@ const prop = (agente, tipo, extra = {}) => ({ agente, tipo, testo: `${agente}: $
 const eHttp = stato => err => err instanceof HttpError && err.status === stato
 const T0 = 1_000_000
 
-test('le proposte entrano una volta sola, con file 600 in una cartella 700, e rifarlo non cambia niente', async () => {
+test('le proposte entrano una volta sola, con file 600 in una cartella 700, e rifarlo non cambia niente', { skip: SOLO_POSIX }, async () => {
   const { radice, file, c } = nuova()
   assert.deepEqual(await c.sincronizza([], T0 - 1), [])
   assert.ok(!fs.existsSync(path.dirname(file)), 'senza proposte leggere non crea niente')
@@ -119,7 +121,7 @@ test('quello che non hai toccato segue i numeri nuovi, quello che hai scritto no
   assert.deepEqual(torna.filter(v => v.agente === 'd').map(v => [v.stato, v.id !== d.id]), [['proposta', true]])
 })
 
-test('modifica, scarta, ripristina: id e stati controllati, e ogni cosa si fa una volta sola', async () => {
+test('modifica, scarta, ripristina: id e stati controllati, e ogni cosa si fa una volta sola', { skip: SOLO_POSIX }, async () => {
   const { c, file } = nuova()
   const [v, w] = await c.sincronizza([prop('a', 'costoso'), prop('b', 'costoso')], T0)
   for (const id of [undefined, null, 5, '', 'x', '../x', 'c123', `c${'0'.repeat(13)}`, {}, ['c000000000000']]) {
@@ -225,7 +227,7 @@ const finta = (valore = '30') => {
 const applicata = (c, id, ora, f) => c.applica(id, ora, async () => (await f.cambia(RIMEDIO.da, RIMEDIO.a), RIMEDIO), (_v, r) => f.cambia(r.a, r.da))
 const annullata = (c, id, ora, f) => c.annulla(id, ora, ({ applicata: a }) => f.cambia(a.a, a.da), ({ applicata: a }) => f.cambia(a.da, a.a))
 
-test('applicare cambia la scheda e segna la correzione; annullare rimette tutto com’era e la correzione torna una proposta', async () => {
+test('applicare cambia la scheda e segna la correzione; annullare rimette tutto com’era e la correzione torna una proposta', { skip: SOLO_POSIX }, async () => {
   const { c, file } = nuova()
   const [v, altra] = await c.sincronizza([prop('revisore', 'turni-finiti'), prop('pianificatore', 'turni-finiti')], T0)
   const f = finta()
@@ -260,7 +262,7 @@ test('se la scheda non è quella che si era vista non si applica niente e la cor
   assert.deepEqual([f.stato.valore, (await c.sincronizza([prop('revisore', 'turni-finiti')], T0 + 5))[0].stato], ['99', 'applicata'])
 })
 
-test('se la correzione non si riesce a salvare, la scheda torna com’era; se nemmeno quello riesce, lo dice', async () => {
+test('se la correzione non si riesce a salvare, la scheda torna com’era; se nemmeno quello riesce, lo dice', { skip: SOLO_POSIX }, async () => {
   const { c, file, radice } = nuova()
   const [v] = await c.sincronizza([prop('revisore', 'turni-finiti')], T0)
   const f = finta()

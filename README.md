@@ -51,7 +51,7 @@ si lancia: non si sceglie mai un altro modello al suo posto. Il provider compare
   - **Avviso.** I comandi possono leggere e scrivere ovunque nel tuo profilo: ogni comando e ogni modifica chiede il tuo consenso in Approvazioni, ma il sistema non lo impone con un confine. Usala solo se ti fidi di quello che approvi.
   - **Cosa fa il sito.** Non scrive il blocco `sandbox`; nega a Read ed Edit `.ssh`, `.aws`, `.gnupg`, i profili dei browser, `AppData` con login e chiavi, `.claude` (credenziali, cronologie, sessioni), i segreti e le configurazioni di autostrada e opencode, la cartella dei socket e del token; nega a Edit anche le impostazioni di Claude, i profili della shell e l'avvio automatico; aggiunge regole Bash e PowerShell sugli stessi percorsi (una rete in più, non un confine: guardano il testo del comando); mette `ask` su Bash, PowerShell, Edit, Write, NotebookEdit, WebFetch e WebSearch, oltre all'hook delle approvazioni su ogni strumento. La chiave passa da `apiKeyHelper` con `type "<file>"` (percorsi con `" % ^ & | < > ! * ?` rifiutati).
   - **Storico.** Ogni corsa senza sandbox è segnata *senza sandbox* nell'elenco e nello storico (`autostrada.sandbox: false`).
-  - **Non verificato su un Windows vero:** la forma `//c/Users/…` delle regole Read/Edit (si segue la documentazione di Claude Code), il confronto dei pattern Bash e PowerShell con `*` al posto dei separatori, l'hook lanciato senza shell (`command` + `args`), `apiKeyHelper` passato a `cmd`, i nomi degli strumenti (`PowerShell`), l'ambiente ridotto (serve `CLAUDE_CODE_GIT_BASH_PATH` se Git Bash non è nel percorso standard). Controlli, Correzione e Piano dei compiti passano dallo stesso avvio e ne ereditano la regola.
+  - **Non verificato su un Windows vero:** la forma `//c/Users/…` delle regole Read/Edit (si segue la documentazione di Claude Code), il confronto dei pattern Bash e PowerShell con `*` al posto dei separatori, l'hook lanciato senza shell (`command` + `args`), `apiKeyHelper` passato a `cmd`, i nomi degli strumenti (`PowerShell`), l'ambiente ridotto (serve `CLAUDE_CODE_GIT_BASH_PATH` se Git Bash non è nel percorso standard), e `icacls`, le named pipe, `taskkill` e l'avvio al login. L'elenco completo è in [docs/FUNZIONAMENTO.md](docs/FUNZIONAMENTO.md#non-verificato-su-un-windows-vero). Controlli, Correzione e Piano dei compiti passano dallo stesso avvio e ne ereditano la regola.
 - **Permessi.** Quello che non è già permesso arriva in **Approvazioni**: *Consenti una volta*, *Nega* o *Ferma l'agente*. Se nessuno decide entro due minuti, o se qualcosa va storto, la risposta è no.
 - **Limiti.** 30 turni e 1 $ per corsa (da 1 a 100 e da 0,01 a 20 $), 15 minuti in tutto, prompt fino a 20.000 caratteri. Col piano Pro una corsa alla volta, in tutto al massimo tre. Le ultime 30 corse stanno in memoria e spariscono con il sito; quello che resta è lo storico (sotto).
 - **Stop.** *Ferma* manda SIGINT, poi SIGTERM e SIGKILL a tutto il gruppo di processi; anche spegnendo il sito le corse si fermano (con systemd copre anche un SIGKILL il cgroup).
@@ -96,10 +96,16 @@ Poi si chiude del tutto l'app e la si riapre. La voce punta a questo file: se la
 
 ```
 git clone https://github.com/mrdragon1-code/autostrada.git && cd autostrada
-./install.sh
+./install.sh                                                          # Linux e WSL2
+powershell -ExecutionPolicy Bypass -File .\install.ps1                # Windows
 ```
 
-Requisiti: Node 24+, git, Claude Code; Linux per tutto (`./install.sh`), Windows per plugin, cervello e, senza sandbox e non verificato, le Corse (`install.ps1`; il servizio e le Corse col sandbox da WSL2). Dettagli, opzioni e disinstallazione in [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md); come funziona tutto in [docs/FUNZIONAMENTO.md](docs/FUNZIONAMENTO.md). Il repository non contiene nessuna nota: il cervello lo crea il plugin, vuoto, sul tuo computer.
+Requisiti (tutti e due): Node 24+, git, Claude Code (comando `claude`).
+
+- **Linux (e WSL2)**: tutto, con il sandbox di Claude Code per le Corse. `install.sh` installa plugin, cervello, comando `autostrada-sito` e il sito sempre acceso (`systemd --user`).
+- **Windows nativo**: plugin, cervello, Chat di Claude Desktop, comando `autostrada-sito.cmd` e sito acceso al login (un file in *Esecuzione automatica*); anche le Corse, ma **senza sandbox** e solo con il tuo consenso esplicito (vedi *Corse*). **Non è mai stato provato su un Windows vero**: l'elenco di ciò che non è verificato, il rischio noto delle named pipe e come segnalare gli esiti sono in [docs/FUNZIONAMENTO.md](docs/FUNZIONAMENTO.md#linux-e-windows). Se lo provi, apri una issue con l'esito, anche se va tutto bene.
+
+Dettagli, opzioni e disinstallazione in [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md); come funziona tutto in [docs/FUNZIONAMENTO.md](docs/FUNZIONAMENTO.md). Il repository non contiene nessuna nota: il cervello lo crea il plugin, vuoto, sul tuo computer.
 
 Senza lo script: `claude plugin marketplace add <percorso>` e `claude plugin install autostrada@autostrada`. Per provarla senza installarla: `claude --plugin-dir ./mod`.
 
@@ -113,6 +119,8 @@ npm run build     # il sito (web/) dentro mod/server/ui
 npm run typecheck:server && npm run typecheck:web
 npm run test:e2e  # il sito nel browser (Playwright; usa mod/server/ui, quindi prima `npm run build`)
 ```
+
+La CI (`.github/workflows/ci.yml`) esegue su Linux e su Windows typecheck, build e `node --test test/` (su Windows il risultato dei test per ora è solo informativo), e su Linux `bun test opencode`; non ha il Claude CLI, quindi senza `claude plugin test`.
 
 ## OpenClaw
 
@@ -138,7 +146,8 @@ Il server carica il plugin una volta per cartella di lavoro e ogni istanza ricev
 eventi lo scrive una sola, la più anziana tra quelle vive.
 
 Il sito può restare acceso da solo: `opencode/autostrada-sito.service` è l'unità `systemd --user`
-(`AUTOSTRADA_STANDALONE=1`); `mod/server/entra.mjs` dà un link d'ingresso nuovo dal socket privato del server.
+(`AUTOSTRADA_STANDALONE=1`; su Windows lo fa `install.ps1` con un file in *Esecuzione automatica*); `mod/server/entra.mjs` dà un
+link d'ingresso nuovo dal canale privato del server.
 
 **Una sola porta.** Con il sito acceso da solo, `/cervello` non apre un secondo sito: la sessione di Claude Code si collega
 al socket privato delle sessioni (`autostrada.sock.mod`, 600) con `mod/server/ponte.mjs` e usa la stessa porta (47400).

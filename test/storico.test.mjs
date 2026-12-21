@@ -9,6 +9,8 @@ import { test } from 'node:test'
 
 import { createStorico, riepilogo } from '../mod/server/storico.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const RISERVATO = 'TESTO-RISERVATO-7e2c91-NON-DEVE-USCIRE'
 const ORA = new Date(2026, 11, 14, 15, 0, 0).getTime()
 const ORE = 60 * 60_000
@@ -45,7 +47,7 @@ const con = async prova => {
   }
 }
 
-test('una corsa finita diventa una riga con i nomi di OpenTelemetry, in un file privato', () =>
+test('una corsa finita diventa una riga con i nomi di OpenTelemetry, in un file privato', { skip: SOLO_POSIX }, () =>
   con(async (_dir, file) => {
     const storico = createStorico({ file })
     await storico.registra(voce())
@@ -250,7 +252,7 @@ test('un collegamento al posto del file non si segue, né in scrittura né in le
     assert.equal((await vero.leggi()).length, 1, 'lo stesso file, senza il collegamento, si legge')
   }))
 
-test('una pipe al posto del file non blocca niente', () =>
+test('una pipe al posto del file non blocca niente', { skip: SOLO_POSIX }, () =>
   con(async (_dir, file) => {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     execFileSync('mkfifo', [file])

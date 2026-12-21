@@ -9,6 +9,8 @@ import { parseAgente } from '../mod/hooks/agenti.ts'
 import { cambiaSe, creaAgente, eliminaAgente, listaAgenti, salvaAgente, sceltaAgente } from '../mod/server/agenti.ts'
 import * as fm from '../mod/server/frontmatter.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const REVISORE = `---
 name: revisore
 description: Rivede il codice appena scritto. Usalo dopo ogni modifica non banale.
@@ -191,7 +193,7 @@ test('un file con a-capo CRLF resta CRLF', async () => {
   assert.ok(!/[^\r]\n/.test(testo))
 })
 
-test('il file ha lo stesso permesso di prima e non resta niente di temporaneo', async () => {
+test('il file ha lo stesso permesso di prima e non resta niente di temporaneo', { skip: SOLO_POSIX }, async () => {
   await fs.chmod(path.join(agenti, 'revisore.md'), 0o600)
   const prima = await uno('revisore')
   await salvaAgente(brain, claude, { name: 'revisore', etag: prima.etag, effort: 'low' })

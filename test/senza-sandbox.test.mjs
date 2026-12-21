@@ -15,6 +15,8 @@ import { creaPiattaforma, piattaforma } from '../mod/server/piattaforma.ts'
 import { createApprovals } from '../mod/server/approvazioni.ts'
 import { createStorico } from '../mod/server/storico.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const FALSO = path.join(import.meta.dirname, 'fixtures', 'falso-claude.mjs')
 fs.chmodSync(FALSO, 0o755)
 
@@ -134,7 +136,7 @@ test('Linux: le impostazioni e il lancio sono identici a prima, anche con il con
 
 const cervello = () => fs.mkdtempSync(path.join(os.tmpdir(), 'modalita-'))
 
-test('la modalità: senza file è spenta, il file è privato, con etag, e un file storto vale come spento', async () => {
+test('la modalità: senza file è spenta, il file è privato, con etag, e un file storto vale come spento', { skip: SOLO_POSIX }, async () => {
   const brain = cervello()
   try {
     const prima = await leggiModalita(brain)

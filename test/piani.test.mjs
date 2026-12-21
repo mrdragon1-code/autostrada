@@ -9,6 +9,8 @@ import { after, test } from 'node:test'
 import { HttpError } from '../mod/server/brain-files.ts'
 import { AGENTE_ORCHESTRATORE, LIMITI_PIANO, controllaNote, leggiNote, leggiPiano, leggiProposta, progettoValido, promptCompito, promptProposta, provaObiettivo, provaPiano, salvaPiano } from '../mod/server/piani.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const eHttp = stato => err => err instanceof HttpError && err.status === stato
 const temporanee = []
@@ -133,7 +135,7 @@ test('le note del contesto ci sono davvero, stanno nel progetto e si leggono com
   await assert.rejects(leggiNote(brain, 'alfa', ['progetti/alfa/memoria/x.md']), err => err instanceof HttpError)
 })
 
-test('il piano si salva in un file 600 con un etag; un altro progetto o un salvataggio vecchio non si perdono né passano', async () => {
+test('il piano si salva in un file 600 con un etag; un altro progetto o un salvataggio vecchio non si perdono né passano', { skip: SOLO_POSIX }, async () => {
   const brain = cervello()
   const vuoto = await leggiPiano(brain, 'alfa')
   assert.deepEqual([vuoto.piano, vuoto.avviso], [null, undefined])

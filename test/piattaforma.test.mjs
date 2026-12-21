@@ -328,7 +328,7 @@ test('apriCartella: su Windows solo una cartella assoluta che esiste; su Linux x
 
 test('comando per accendere il sito', () => {
   assert.equal(mondo({ sistema: 'linux' }).p.comandoAvvioSito, 'systemctl --user start autostrada-sito')
-  assert.equal(mondo().p.comandoAvvioSito, 'autostrada-sito.cmd start')
+  assert.equal(mondo().p.comandoAvvioSito, 'autostrada-sito --avvia')
 })
 
 // ---------- Permessi privati ----------

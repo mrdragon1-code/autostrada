@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck:server
+      - run: npm run typecheck:web
+      - run: npm run build
+      # Il Claude CLI non c'è nel runner: niente `claude plugin test`, e nessun segreto.
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: node --test test/
+      # Informativo finché non si è visto girare su un Windows vero: parte dei test presuppone Linux (permessi 0o600, FIFO,
+      # socket Unix, script #!/bin/sh) e si salta da sola su win32, ma il resto non è mai stato eseguito qui.
+      - name: Test (Windows, informativo)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: node --test test/
+
+  opencode:
+    name: opencode (bun)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - run: bun test opencode

@@ -12,6 +12,8 @@ import { followEventi } from '../mod/server/eventi-file.ts'
 import { creaTraduttore, idScrivania } from '../openclaw/src/eventi.ts'
 import { AL_MINUTO, cartellaCervello, registra } from '../openclaw/src/registra.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const CHIAVE = 'agent:main:whatsapp:+393331234567'
 const SEGRETO = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789'
 const adesso = 1_800_000_000_000
@@ -218,7 +220,7 @@ const aspetta = async (condizione, ms = 4000) => {
 const cartella = () => fs.mkdtempSync(path.join(os.tmpdir(), 'claw-'))
 const riga = (agent, extra = {}) => ({ kind: 'turn', t: Date.now(), agent, ...extra })
 
-test('lo scrittore rifiuta una FIFO o un collegamento al posto del file (non si blocca) e non lascia file temporanei', () => {
+test('lo scrittore rifiuta una FIFO o un collegamento al posto del file (non si blocca) e non lascia file temporanei', { skip: SOLO_POSIX }, () => {
   const brain = cartella()
   try {
     fs.mkdirSync(path.join(brain, '.eventi'))
@@ -272,7 +274,7 @@ for (let i = 0; i < 200; i++) scriviEvento(${JSON.stringify(brain)}, 'openclaw',
   }
 })
 
-test('il lettore: salta righe enormi e JSON ostile, non si blocca su una FIFO, ignora gli id senza prefisso', async () => {
+test('il lettore: salta righe enormi e JSON ostile, non si blocca su una FIFO, ignora gli id senza prefisso', { skip: SOLO_POSIX }, async () => {
   const brain = cartella()
   const stop = []
   try {

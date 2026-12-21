@@ -8,6 +8,8 @@ import { test } from 'node:test'
 
 import { MAX_CODA, avviaEspeak, createVoce, pulisci } from '../mod/server/voce.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 /** Un finto espeak: registra i testi e finisce quando glielo si dice. */
 function finto() {
   const detti = []
@@ -70,7 +72,7 @@ test('tante interruzioni di fila non fanno vivere più di un processo', () => {
   assert.deepEqual(avviati.map(a => a.testo), ['prima', 'subito 49'])
 })
 
-test('il testo va sullo stdin del programma, mai tra gli argomenti', async () => {
+test('il testo va sullo stdin del programma, mai tra gli argomenti', { skip: SOLO_POSIX }, async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'voce-'))
   try {
     const bin = path.join(dir, 'finto-espeak')

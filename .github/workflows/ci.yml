@@ -32,7 +32,7 @@ jobs:
       - name: Test
         shell: bash
         continue-on-error: ${{ runner.os == 'Windows' }}
-        run: node --test test/ > test-out.txt 2>&1
+        run: node --test "test/*.test.mjs" > test-out.txt 2>&1
       - name: Riassunto dei test falliti
         if: always()
         shell: bash

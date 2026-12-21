@@ -1,5 +1,5 @@
 // Legge l'output di `node --test` e lo mostra come annotazioni di GitHub Actions: leggibili senza accesso ai log.
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 
 const testo = readFileSync(process.argv[2], 'utf8')
 const conteggio = riga => testo.match(new RegExp(`^ℹ ${riga} (\\d+)`, 'm'))?.[1] ?? '?'
@@ -11,4 +11,9 @@ console.log(`test ${conteggio('tests')}, passati ${conteggio('pass')}, falliti $
 if (falliti.length > 0) {
   const messaggio = [...falliti.slice(0, 60), '', ...dettagli].join('\n').slice(0, 15000)
   console.log(`::error title=Test falliti::${escapa(messaggio)}`)
+}
+
+const inizio = testo.indexOf('✖ failing tests:')
+if (inizio >= 0 && process.env.GITHUB_STEP_SUMMARY) {
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Test falliti\n\n\`\`\`\n${testo.slice(inizio, inizio + 900_000)}\n\`\`\`\n`)
 }

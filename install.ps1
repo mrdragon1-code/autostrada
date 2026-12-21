@@ -182,7 +182,9 @@ $righeComando = @(
   '@echo off',
   'rem Generato da install.ps1 (autostrada). Per toglierlo: install.ps1 -Disinstalla.'
 )
-if (-not $SenzaAvvio) {
+if ($SenzaAvvio) {
+  $righeComando += 'if /i "%~1"=="--avvia" (echo Il sito non parte da solo: aprilo con /cervello in Claude Code, o rilancia install.ps1 senza -SenzaAvvio.& exit /b 1)'
+} else {
   $righeComando += 'if /i "%~1"=="--avvia" goto avvia'
 }
 $righeComando += "node `"$entra`" %*"
@@ -195,9 +197,16 @@ if (-not $SenzaAvvio) {
 Write-Host "Creato $comando"
 if (-not (PathUtenteContiene $bin)) {
   if ($AggiungiAlPath) {
-    $attuale = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $nuovo = if ($attuale) { $attuale.TrimEnd(';') + ';' + $bin } else { $bin }
-    [Environment]::SetEnvironmentVariable('Path', $nuovo, 'User')
+    $chiave = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+      $attuale = [string]$chiave.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      $tipo = if ($attuale) { $chiave.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+      $nuovo = if ($attuale) { $attuale.TrimEnd(';') + ';' + $bin } else { $bin }
+      $chiave.SetValue('Path', $nuovo, $tipo)
+    } finally { $chiave.Close() }
+    # Impostare e togliere una variabile d'appoggio fa avvisare Windows che l'ambiente e' cambiato.
+    [Environment]::SetEnvironmentVariable('AUTOSTRADA_NOTIFICA', '1', 'User')
+    [Environment]::SetEnvironmentVariable('AUTOSTRADA_NOTIFICA', $null, 'User')
     $env:Path = $env:Path.TrimEnd(';') + ';' + $bin
     Write-Host "Aggiunto $bin al PATH dell'utente: i terminali gia' aperti vanno richiusi e riaperti."
   } else {

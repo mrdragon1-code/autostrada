@@ -1,6 +1,6 @@
 {
   "name": "autostrada",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Un cervello condiviso per Claude Code: raccoglie memoria, piani e note per progetto in una cartella apribile con Obsidian e porta le note pertinenti in ogni prompt.",
   "license": "MIT"
 }

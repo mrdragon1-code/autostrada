@@ -143,7 +143,7 @@ test('una corsa riuscita: argomenti, ambiente, cartella e prompt; gli eventi arr
     assert.equal(fine.risultato, 'fatto **bene**')
     assert.equal(fine.attivita, '')
     assert.equal(fine.agente, 'revisore')
-    assert.equal(fine.modello, 'claude-sonnet-5-5')
+    assert.equal(fine.modello, 'claude-sonnet-5-6')
     assert.equal(typeof fine.fine, 'number')
 
     const visto = JSON.parse(fs.readFileSync(dump, 'utf8'))
@@ -152,7 +152,7 @@ test('una corsa riuscita: argomenti, ambiente, cartella e prompt; gli eventi arr
     assert.equal(valoreDi('--agent'), 'revisore')
     assert.equal(valoreDi('--max-turns'), '12')
     assert.equal(valoreDi('--max-budget-usd'), '0.4')
-    assert.equal(valoreDi('--model'), 'claude-sonnet-5-5')
+    assert.equal(valoreDi('--model'), 'claude-sonnet-5-6')
     assert.equal(valoreDi('--setting-sources'), 'user')
     assert.ok(visto.argv.includes('--strict-mcp-config') && visto.argv.includes('--no-session-persistence'))
     assert.ok(!visto.argv.some(a => a.includes('file_path')), 'il prompt non passa da argv')
@@ -169,7 +169,7 @@ test('una corsa riuscita: argomenti, ambiente, cartella e prompt; gli eventi arr
 
     const mio = m.eventi.filter(e => e.agent === `claude:${id}`)
     assert.deepEqual(mio.map(e => e.kind), ['spawn', 'turn', 'tool', 'tool-end', 'turn-end', 'report'])
-    assert.deepEqual({ parent: mio[0].parent, type: mio[0].type, model: mio[0].model, effort: mio[0].effort }, { parent: 'main', type: 'revisore', model: 'claude-sonnet-5-5', effort: 'high' })
+    assert.deepEqual({ parent: mio[0].parent, type: mio[0].type, model: mio[0].model, effort: mio[0].effort }, { parent: 'main', type: 'revisore', model: 'claude-sonnet-5-6', effort: 'high' })
     assert.equal(mio[2].label, 'Read · /x/y.txt')
     assert.equal(mio[3].id, mio[2].id)
     assert.equal(mio[3].ok, true)
@@ -188,7 +188,7 @@ test('senza agente il modello e i limiti sono quelli chiesti, o quelli predefini
     await finita(m.esecuzione, id)
     const { argv } = JSON.parse(fs.readFileSync(dump, 'utf8'))
     const valoreDi = nome => argv[argv.indexOf(nome) + 1]
-    assert.deepEqual([valoreDi('--model'), valoreDi('--effort'), valoreDi('--max-turns'), valoreDi('--max-budget-usd')], ['claude-sonnet-5-5', 'max', '7', '2.5'])
+    assert.deepEqual([valoreDi('--model'), valoreDi('--effort'), valoreDi('--max-turns'), valoreDi('--max-budget-usd')], ['claude-opus-5-6', 'max', '7', '2.5'])
     assert.ok(!argv.includes('--agent'))
 
     const { id: altro } = await m.avvia({ prompt: scenario([{ risultato: {} }], { dump }) })
@@ -951,7 +951,7 @@ test('ogni corsa finita lascia una riga nel registro: consumi, modello, costo e 
       agente: 'revisore',
       profilo: 'pizzarouter',
       progetto: 'uno',
-      modello: 'claude-sonnet-5-5',
+      modello: 'claude-sonnet-5-6',
       modelloUsato: 'claude-sonnet-5',
       effort: 'high',
       esito: 'finita',

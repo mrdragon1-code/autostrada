@@ -20,7 +20,7 @@ describe('argomenti', () => {
   })
   test('un agente di Claude prende il backend salvato', () => {
     const { args } = argomenti({ compito: 'x', agente: 'revisore' }, claude, { revisore: { backend: 'pizzarouter' } })
-    expect(args[args.indexOf('--model') + 1]).toBe('pizzarouter/claude-sonnet-5-5#high')
+    expect(args[args.indexOf('--model') + 1]).toBe('pizzarouter/claude-sonnet-5-6#high')
   })
   test('il backend chiesto batte quello salvato', () => {
     const { args } = argomenti({ compito: 'x', agente: 'revisore', backend: 'piano-claude' }, claude, { revisore: { backend: 'pizzarouter' } })
@@ -30,7 +30,7 @@ describe('argomenti', () => {
     const scelte = { revisore: { backend: 'pizzarouter' as const, modelloPizza: 'glm-5.3' } }
     expect(argomenti({ compito: 'x', agente: 'revisore' }, claude, scelte).args).toContain('pizzarouter/glm-5.3')
     const chiesto = argomenti({ compito: 'x', agente: 'revisore', modello: 'opus' }, claude, scelte).args.join(' ')
-    expect(chiesto).toContain('pizzarouter/claude-sonnet-5-5')
+    expect(chiesto).toContain('pizzarouter/claude-opus-5-6')
     expect(chiesto).not.toContain('glm')
   })
   test('un compito che sembra un’opzione resta un messaggio', () => {

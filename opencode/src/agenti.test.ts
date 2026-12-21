@@ -60,8 +60,8 @@ describe('scelta del backend', () => {
     expect(modelloPer({ backend: 'piano-claude' }, 'sonnet', 'high')).toEqual({ providerID: 'claude-agent', id: 'sonnet-solo', variant: 'high' })
     expect(modelloPer({ backend: 'entrambi' }, 'sonnet', 'high')).toEqual({ providerID: 'claude-agent', id: 'sonnet', variant: 'high' })
     expect(modelloPer({ backend: 'entrambi', modello: 'opus' }, 'sonnet', undefined)).toEqual({ providerID: 'claude-agent', id: 'opus' })
-    expect(modelloPer({ backend: 'pizzarouter' }, 'haiku', 'high')).toEqual({ providerID: 'pizzarouter', id: 'claude-sonnet-5', variant: 'high' })
-    expect(modelloPer({ backend: 'pizzarouter' }, 'opus', undefined)).toEqual({ providerID: 'pizzarouter', id: 'claude-sonnet-5-5' })
+    expect(modelloPer({ backend: 'pizzarouter' }, 'haiku', 'high')).toEqual({ providerID: 'pizzarouter', id: 'claude-haiku-5-5', variant: 'high' })
+    expect(modelloPer({ backend: 'pizzarouter' }, 'opus', undefined)).toEqual({ providerID: 'pizzarouter', id: 'claude-opus-5-6' })
   })
   test('un modello di PizzaRouter scelto a mano: fisso, e senza effort se non è Claude', () => {
     expect(modelloPer({ backend: 'pizzarouter', modelloPizza: 'glm-5.3' }, 'sonnet', 'high')).toEqual({ providerID: 'pizzarouter', id: 'glm-5.3' })

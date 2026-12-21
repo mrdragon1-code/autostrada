@@ -1000,7 +1000,7 @@
    "stream-json",
    "--verbose",
    "--model",
-   "claude-sonnet-5-5",
+   "claude-sonnet-5-6",
    "--max-turns",
    "10",
    "--max-budget-usd",

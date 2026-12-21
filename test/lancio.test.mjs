@@ -273,8 +273,8 @@ test('il ragionamento passa a Claude Code solo se è uno dei livelli noti; senza
 })
 
 test('i modelli: su PizzaRouter il nome vero, altrove l alias; un alias sconosciuto è un errore', () => {
-  assert.equal(modelloPerProfilo('pizzarouter', 'haiku'), 'claude-sonnet-5')
-  for (const alias of ['sonnet', 'opus', 'fable']) assert.equal(modelloPerProfilo('pizzarouter', alias), 'claude-sonnet-5-5')
+  const vero = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6', fable: 'claude-fable-5-2' }
+  for (const [alias, nome] of Object.entries(vero)) assert.equal(modelloPerProfilo('pizzarouter', alias), nome)
   for (const profilo of ['abbonamento', 'api:lavoro']) for (const alias of ['haiku', 'sonnet', 'opus', 'fable']) assert.equal(modelloPerProfilo(profilo, alias), alias)
   for (const cattivo of ['gpt-5', '', 'claude-sonnet-5-5', undefined, '--help']) assert.throws(() => modelloPerProfilo('pizzarouter', cattivo), { status: 400 })
 })

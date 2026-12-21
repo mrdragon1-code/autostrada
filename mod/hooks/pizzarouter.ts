@@ -4,10 +4,10 @@
 export const PIZZAROUTER_URL = 'https://app.pizzarouter.xyz'
 
 export const SU_PIZZAROUTER: Record<'haiku' | 'sonnet' | 'opus' | 'fable', string> = {
-  haiku: 'claude-sonnet-5',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-sonnet-5-5',
-  fable: 'claude-sonnet-5-5',
+  haiku: 'claude-haiku-5-5',
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
+  fable: 'claude-fable-5-2',
 }
 
 /** Un modello di PizzaRouter scelto per un agente (anche non Claude): un id come lo dà `/v1/models`. */

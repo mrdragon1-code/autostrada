@@ -1,22 +1,28 @@
 #!/usr/bin/env node
 // `autostrada-sito`: chiede al sito in esecuzione un link d'ingresso nuovo (vale una volta, 5 minuti) e lo apre nel browser.
-import fs from 'node:fs'
 import net from 'node:net'
-import os from 'node:os'
-import path from 'node:path'
 
+import { canali } from './canale.ts'
 import { piattaforma } from './piattaforma.ts'
 
-const SOCKET = process.env.AUTOSTRADA_SOCKET || path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'autostrada.sock')
+const SOCKET = canali.indirizzo('codici')
 
 // Il socket deve essere tuo: in una cartella condivisa un altro utente potrebbe crearne uno finto.
-const owner = fs.statSync(SOCKET, { throwIfNoEntry: false })?.uid
-if (owner !== undefined && process.getuid && owner !== process.getuid()) {
+if (canali.controlla(SOCKET) === 'altro-utente') {
   console.error(`Il socket ${SOCKET} è di un altro utente: non mi collego.`)
   process.exit(1)
 }
 
+let token
+try {
+  token = canali.leggiToken(SOCKET)
+} catch (err) {
+  console.error(`${err.message}.`)
+  process.exit(1)
+}
+
 const conn = net.connect(SOCKET)
+if (token !== undefined) conn.on('connect', () => conn.write(`${token}\n`))
 let data = ''
 let troppoLunga = false
 // Chi non risponde entro pochi secondi non è il sito: il comando non resta appeso.

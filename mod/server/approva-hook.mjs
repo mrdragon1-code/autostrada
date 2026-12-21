@@ -55,10 +55,20 @@ async function principale() {
   const testo = etichetta(tool, richiesta.tool_input)
   if (testo.length > MAX_ETICHETTA) return nega(`Richiesta troppo lunga da approvare (${testo.length} caratteri, al massimo ${MAX_ETICHETTA}): dividila in passi più piccoli.`)
 
+  // Il token, se il canale lo vuole, sta in un file privato: si legge solo allora, e non passa mai dagli argomenti.
+  const fileToken = opzioni.get('--token-file')
+  let token
+  if (fileToken !== undefined) {
+    try {
+      token = (await import('./canale.ts')).canali.leggiToken(socket, fileToken)
+    } catch {
+      return nega('Il token del sito non è leggibile o non è privato: richiesta negata.')
+    }
+  }
   const conn = net.connect(socket)
   let ricevuto = ''
   conn.setEncoding('utf8')
-  conn.on('connect', () => conn.write(`${JSON.stringify({ run, tool, etichetta: testo })}\n`))
+  conn.on('connect', () => conn.write(`${token === undefined ? '' : `${token}\n`}${JSON.stringify({ run, tool, etichetta: testo })}\n`))
   conn.on('data', parte => {
     ricevuto += parte
     if (ricevuto.length > MAX_RISPOSTA) return nega('Risposta del sito non valida: negata.')

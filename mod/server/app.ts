@@ -16,7 +16,8 @@ type Reply = http.ServerResponse
 import { cambiaSe, creaAgente, eliminaAgente, listaAgenti, salvaAgente } from './agenti.ts'
 import { createApprovals } from './approvazioni.ts'
 import { createCopie, type CopiaMeta } from './copie.ts'
-import { createEsecuzione, inUso, liberaSocket, prenotaSocket, trovaClaude, type Corsa } from './esecuzione.ts'
+import { canali } from './canale.ts'
+import { createEsecuzione, trovaClaude, type Corsa } from './esecuzione.ts'
 import { followEventi } from './eventi-file.ts'
 import { listHistory, readHistory } from './history.ts'
 import { createIdea, listIdeas, updateIdea } from './idee.ts'
@@ -49,26 +50,26 @@ const CLAUDE_DIR = path.resolve(process.env.AUTOSTRADA_CLAUDE ?? '')
 const CLAUDE_PID = Number(process.env.CLAUDE_PID)
 /** Senza una sessione di Claude Code che lo avvia: porta fissa, codici d'ingresso dati da un socket locale, nessuna mod. */
 const STANDALONE = process.env.AUTOSTRADA_STANDALONE === '1'
-const SOCKET = process.env.AUTOSTRADA_SOCKET || path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'autostrada.sock')
+const SOCKET = canali.indirizzo('codici')
 /**
  * Il socket su cui l'hook di una corsa chiede il permesso. Se si cambia il socket dei codici (le prove) segue quello, così due
- * siti non si rubano il socket. Senza `XDG_RUNTIME_DIR` sta in una cartella privata (0700), non in un percorso prevedibile.
+ * siti non si rubano il socket. Su Linux senza `XDG_RUNTIME_DIR` sta in una cartella privata (0700), non in un percorso prevedibile.
  */
 function approvaSocket(): string {
-  if (process.env.AUTOSTRADA_APPROVA_SOCKET) return process.env.AUTOSTRADA_APPROVA_SOCKET
-  if (process.env.AUTOSTRADA_SOCKET) return `${SOCKET}.approva`
-  return path.join(process.env.XDG_RUNTIME_DIR || fss.mkdtempSync(path.join(os.tmpdir(), 'autostrada-')), 'autostrada-approva.sock')
+  if (piattaforma.windows || process.env.AUTOSTRADA_APPROVA_SOCKET || process.env.AUTOSTRADA_SOCKET || process.env.XDG_RUNTIME_DIR) return canali.indirizzo('approva')
+  return path.join(fss.mkdtempSync(path.join(os.tmpdir(), 'autostrada-')), 'autostrada-approva.sock')
 }
 const APPROVA_SOCKET = STANDALONE ? approvaSocket() : ''
 /**
  * Il socket delle sessioni di Claude Code (permessi 600): con il sito acceso da solo la mod non apre un secondo sito, ci si
  * collega con `ponte.mjs` e parla con le stesse righe JSON che altrimenti passerebbero da stdin e stdout.
  */
-const MOD_SOCKET = `${SOCKET}.mod`
+const MOD_SOCKET = canali.indirizzo('sessioni')
 /** Una riga della mod può portare il catalogo o gli ultimi eventi dell'ufficio: oltre questo non è la mod. */
 const MAX_MOD_LINE = 8 * 1024 * 1024
 /** I socket del sito non si vedono dai comandi di Claude: chi li raggiungesse potrebbe farsi dare un accesso o chiedere permessi. */
-const DOVE = { ...dovePredefinito(), nascosti: STANDALONE ? [SOCKET, APPROVA_SOCKET, MOD_SOCKET] : [SOCKET] }
+const SOCKET_SITO = STANDALONE ? [SOCKET, APPROVA_SOCKET, MOD_SOCKET] : [SOCKET]
+const DOVE = { ...dovePredefinito(), nascosti: [...SOCKET_SITO, ...(canali.richiediToken ? SOCKET_SITO.map(canali.fileToken) : [])] }
 const UI = path.join(import.meta.dirname, 'ui')
 /** I soli file del sito: li genera la build di `web/` con nomi fissi. Nessun altro percorso si serve. */
 const STATIC: Record<string, [file: string, type: string]> = {
@@ -1022,13 +1023,8 @@ function fromMod(line: string, answer: (message: Json) => void, corrente = true,
 function listenForMods(port: number) {
   // Senza il socket delle sessioni il sito resta acceso: ogni sessione avvia allora un sito suo, come prima.
   const fail = (why: string) => process.stderr.write(`il socket delle sessioni non parte (${why.slice(0, 200)})\n`)
-  try {
-    liberaSocket(MOD_SOCKET)
-  } catch (err) {
-    return fail(err instanceof Error ? err.message : 'errore')
-  }
   let contatore = 0
-  const server = net.createServer(conn => {
+  const accetta = (conn: net.Socket) => {
     conn.on('error', () => undefined)
     mods.push(conn)
     const sessione = String(++contatore)
@@ -1065,21 +1061,11 @@ function listenForMods(port: number) {
       if (nuova !== undefined) for (const type of ['catalog', 'skills']) nuova.write(`${JSON.stringify({ type })}\n`)
     })
     conn.write(`${JSON.stringify({ type: 'ready', port })}\n`)
-  })
-  let owned = false
-  const previous = process.umask(0o177)
-  server.on('error', err => {
-    // Senza ascolto l'umask stretta resterebbe al processo: le cartelle create dopo non si potrebbero aprire.
-    process.umask(previous)
-    fail(err.message)
-  })
-  server.listen(MOD_SOCKET, () => {
-    process.umask(previous)
-    owned = true
-  })
-  process.on('exit', () => {
-    if (owned) fss.rmSync(MOD_SOCKET, { force: true })
-  })
+  }
+  canali.apri(MOD_SOCKET, accetta).then(
+    canale => void process.on('exit', () => canale.chiudi()),
+    (err: unknown) => fail(err instanceof Error ? err.message : 'errore'),
+  )
 }
 
 /** Il socket dei codici d'ingresso: solo chi può aprirlo (il tuo utente, permessi 600) ottiene un link. */
@@ -1089,32 +1075,19 @@ async function listenForCodes(port: number) {
     process.stderr.write(`il socket dei codici non parte (${why.slice(0, 200)})\n`)
     process.exit(1)
   }
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0))
   try {
-    await prenotaSocket(SOCKET)
-    if (await inUso(SOCKET)) return fail('un altro sito ascolta già su questo socket')
-    liberaSocket(SOCKET)
+    const canale = await canali.apri(SOCKET, conn => {
+      // Un client che se ne va subito non deve far cadere il server.
+      conn.on('error', () => undefined)
+      conn.end(`${JSON.stringify({ code: newCode(), port })}\n`)
+    })
+    process.on('exit', () => canale.chiudi())
+    // Il socket delle sessioni lo apre solo chi tiene quello dei codici: due siti non se lo contendono.
+    listenForMods(port)
   } catch (err) {
     return fail(err instanceof Error ? err.message : 'errore')
   }
-  const socket = net.createServer(conn => {
-    // Un client che se ne va subito non deve far cadere il server.
-    conn.on('error', () => undefined)
-    conn.end(`${JSON.stringify({ code: newCode(), port })}\n`)
-  })
-  socket.on('error', err => fail(err.message))
-  // Il socket nasce già privato: nessuna finestra in cui un altro utente possa aprirlo.
-  let owned = false
-  const previous = process.umask(0o177)
-  socket.listen(SOCKET, () => {
-    process.umask(previous)
-    owned = true
-    // Il socket delle sessioni lo apre solo chi tiene quello dei codici: due siti non se lo contendono.
-    listenForMods(port)
-  })
-  process.on('exit', () => {
-    if (owned) fss.rmSync(SOCKET, { force: true })
-  })
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0))
 }
 
 /** Il socket delle approvazioni (permessi 600). Quando il sito si ferma, le corse in corso muoiono con lui: nessuna resta senza qualcuno che le controlli. */

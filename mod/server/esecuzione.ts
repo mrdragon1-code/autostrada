@@ -3,7 +3,6 @@
 // le sue richieste di permesso all'utente (hook → socket → approvazioni) e lo si ferma. Le corse vivono solo in memoria.
 import { spawn, type ChildProcess } from 'node:child_process'
 import crypto from 'node:crypto'
-import fss from 'node:fs'
 import fs from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
@@ -34,6 +33,7 @@ import {
   type ProfiloVisto,
 } from './lancio.ts'
 import type { OfficeEvent } from './office.ts'
+import { canali, type Canale } from './canale.ts'
 import { piattaforma } from './piattaforma.ts'
 import type { Consumi, Storico, VoceStorico } from './storico.ts'
 
@@ -112,6 +112,9 @@ export interface Opzioni {
   base: NodeJS.ProcessEnv
   /** Il socket su cui l'hook delle approvazioni chiede il permesso. */
   socket: string
+  /** Chiedere il token a chi si collega al socket (per le prove: su Windows è sempre così) e dove scriverlo. */
+  richiediToken?: boolean
+  fileToken?: string
   approvals: Approvals
   brain: string
   claudeDir: string
@@ -235,50 +238,8 @@ export function trovaClaude(env: NodeJS.ProcessEnv, home: string): string {
   return piattaforma.trovaEseguibile('claude', env) ?? piattaforma.claudePredefinito(home)
 }
 
-/** Vero se qualcuno ascolta già su questo socket (un altro sito): non gli si toglie il file di sotto. Un socket rimasto da un sito morto rifiuta la connessione. */
-export function inUso(percorso: string): Promise<boolean> {
-  return new Promise(resolve => {
-    const prova = net.connect(percorso)
-    prova.once('connect', () => {
-      prova.destroy()
-      resolve(true)
-    })
-    prova.once('error', err => {
-      const codice = (err as NodeJS.ErrnoException).code
-      resolve(codice !== 'ECONNREFUSED' && codice !== 'ENOENT')
-    })
-  })
-}
-
-/**
- * Un solo sito per socket, anche se due partono nello stesso istante: controllare prima chi ascolta non basta, perché se lo
- * controllano insieme poi si tolgono il socket a vicenda. Il blocco è un nome astratto (solo Linux): lo tiene un processo alla
- * volta e il sistema lo toglie quando il processo finisce, anche di colpo; un file di blocco resterebbe lì, stantio.
- * Si tiene finché il sito ascolta; si lascia con la funzione restituita.
- */
-export async function prenotaSocket(percorso: string): Promise<() => void> {
-  if (process.platform !== 'linux') return () => undefined
-  const nome = `\0autostrada-${crypto.createHash('sha256').update(path.resolve(percorso)).digest('hex').slice(0, 32)}`
-  const blocco = net.createServer(conn => conn.destroy())
-  await new Promise<void>((resolve, reject) => {
-    blocco.once('error', err => reject((err as NodeJS.ErrnoException).code === 'EADDRINUSE' ? new Error('un altro sito ascolta già su questo socket') : err))
-    blocco.listen(nome, resolve)
-  })
-  // Chi si collega al blocco viene chiuso; un errore dopo l'apertura (come troppi file aperti) non deve far cadere il sito.
-  blocco.on('error', () => undefined)
-  blocco.unref()
-  return () => {
-    blocco.close()
-  }
-}
-
-/** Toglie un socket rimasto da un sito morto. Un file che non è un socket non si tocca: il percorso l'ha scelto chi avvia il sito, ma non per farsi cancellare un file. */
-export function liberaSocket(percorso: string): void {
-  const info = fss.lstatSync(percorso, { throwIfNoEntry: false })
-  if (info === undefined) return
-  if (!info.isSocket()) throw new Error(`${percorso} esiste e non è un socket`)
-  fss.rmSync(percorso, { force: true })
-}
+/** Il blocco di un solo sito per socket (vedi `canale.ts`). */
+export const prenotaSocket = canali.prenota
 
 export function createEsecuzione(opz: Opzioni) {
   const node = opz.node ?? process.execPath
@@ -294,11 +255,8 @@ export function createEsecuzione(opz: Opzioni) {
   const copieInAvvio = new Set<string>()
   /** Quante copie si stanno creando: la scheda di una copia c'è prima che i file siano tutti scritti, e non si sa quale sia. */
   let copieInCreazione = 0
-  let server: net.Server | undefined
+  let canale: Canale | undefined
   let ascoltando = false
-  /** Il file del socket è nostro solo se l'abbiamo aperto noi: chi chiude senza averlo aperto non lo toglie a un altro sito. */
-  let possiedeSocket = false
-  let lasciaBlocco: (() => void) | undefined
   let cache: { t: number; valore: Promise<ProfiloVisto[]> } | undefined
 
   const timer = (c: Interna, ms: number, fa: () => void) => {
@@ -664,7 +622,7 @@ export function createEsecuzione(opz: Opzioni) {
               : ' Lavori su una copia isolata dei file del progetto (l’ultimo commit): non è un repo git, quindi niente comandi git, e le tue modifiche non toccano il progetto vero. Autostrada le mostrerà all’utente, che decide se tenerle.'),
         },
         opz.dove,
-        { node, script, socket: opz.socket, run: id },
+        { node, script, socket: opz.socket, run: id, ...(canale?.fileToken === undefined ? {} : { tokenFile: canale.fileToken }) },
         opz.base,
       )
       await fs.mkdir(accesso.configDir, { recursive: true, mode: 0o700 })
@@ -799,38 +757,10 @@ export function createEsecuzione(opz: Opzioni) {
     })
   }
 
-  /** Apre il socket (solo per te: permessi 600). Senza, `avvia` rifiuta: nessuna corsa parte senza modo di chiedere i permessi. */
+  /** Apre il socket (solo per te: permessi 600; su Windows la pipe col token). Senza, `avvia` rifiuta: nessuna corsa parte senza modo di chiedere i permessi. */
   async function ascolta(): Promise<void> {
-    const lascia = await prenotaSocket(opz.socket)
-    try {
-      if (await inUso(opz.socket)) throw new Error('un altro sito ascolta già su questo socket')
-      liberaSocket(opz.socket)
-      server = net.createServer(accetta)
-      const aperto = server
-      await new Promise<void>((resolve, reject) => {
-        aperto.once('error', reject)
-        const prima = process.umask(0o177)
-        try {
-          aperto.listen(opz.socket, () => {
-            try {
-              if ((fss.statSync(opz.socket).mode & 0o077) !== 0) throw new Error('il socket delle approvazioni non è privato')
-              possiedeSocket = true
-              ascoltando = true
-              resolve()
-            } catch (err) {
-              aperto.close()
-              reject(err instanceof Error ? err : new Error(String(err)))
-            }
-          })
-        } finally {
-          process.umask(prima)
-        }
-      })
-    } catch (err) {
-      lascia()
-      throw err
-    }
-    lasciaBlocco = lascia
+    canale = await canali.apri(opz.socket, accetta, { richiediToken: opz.richiediToken, fileToken: opz.fileToken })
+    ascoltando = true
   }
 
   return {
@@ -853,11 +783,8 @@ export function createEsecuzione(opz: Opzioni) {
     },
     chiudi(): void {
       ascoltando = false
-      server?.close()
-      if (possiedeSocket) fss.rmSync(opz.socket, { force: true })
-      possiedeSocket = false
-      lasciaBlocco?.()
-      lasciaBlocco = undefined
+      canale?.chiudi()
+      canale = undefined
     },
     /** Una corsa lavora su questa copia (finché `claude` o un suo processo è vivo), sta per partire, o una copia è in creazione. */
     copiaInUso: (id: string): boolean => copieInCreazione > 0 || copiaUsata(id),

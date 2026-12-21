@@ -298,6 +298,8 @@ export interface Hook {
   socket: string
   /** Chi chiede: il sito accetta richieste solo da una corsa che ha avviato lui. */
   run: string
+  /** Il file privato col token da mostrare al sito, se il canale lo richiede (su Windows sempre): il token non passa mai dagli argomenti. */
+  tokenFile?: string
 }
 
 /** Una corsa su una copia isolata: `radice` contiene tutte le copie, `cartella` è la sola di questa corsa. Percorsi reali e assoluti. */
@@ -350,7 +352,7 @@ export function impostazioni(accesso: Accesso, dove: Dove, hook: Hook, lettura: 
             {
               type: 'command',
               command: hook.node,
-              args: [hook.script, '--socket', hook.socket, '--run', hook.run, '--wait', String(HOOK_ATTESA_MS)],
+              args: [hook.script, '--socket', hook.socket, '--run', hook.run, '--wait', String(HOOK_ATTESA_MS), ...(hook.tokenFile === undefined ? [] : ['--token-file', hook.tokenFile])],
               timeout: HOOK_TIMEOUT_S,
               onFailure: 'block',
             },

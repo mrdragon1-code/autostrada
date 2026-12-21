@@ -3,6 +3,7 @@
 // che il codice faceva da sé; su Windows usa le cartelle di sistema (`%LOCALAPPDATA%`, `%APPDATA%`), `icacls` e `taskkill`.
 // `creaPiattaforma` prende sistema, ambiente, file e comandi dall'esterno, così i test provano anche Windows su Linux.
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import crypto from 'node:crypto'
 import fss from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -44,6 +45,8 @@ export interface Dipendenze {
   kill: typeof process.kill
 }
 
+/** I canali privati del sito: i codici d'ingresso, il ponte con le sessioni di Claude Code, le approvazioni delle corse. */
+export type NomeCanale = 'codici' | 'sessioni' | 'approva'
 export type Problema = 'non-tuo' | 'esposto' | 'non-verificabile'
 /** `lettura`: nessun altro deve poter leggere (una chiave). `scrittura`: nessun altro deve poter modificare (una configurazione). */
 export type ModoPrivato = 'lettura' | 'scrittura'
@@ -107,6 +110,31 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
   const programmaDiSistema = (nome: string): string => P.join(variabile('SystemRoot') || 'C:\\Windows', 'System32', `${nome}.exe`)
 
   const utente = () => variabile('USERNAME') || sistema.userInfo().username
+
+  const runtime = () => (windows ? P.join(dati(), 'autostrada', 'run') : variabile('XDG_RUNTIME_DIR') || sistema.tmpdir())
+
+  // ---------- Canali privati ----------
+
+  /**
+   * L'indirizzo di un canale. Linux: un socket Unix in `runtime` (o dove dicono `AUTOSTRADA_SOCKET` e `AUTOSTRADA_APPROVA_SOCKET`).
+   * Windows: una named pipe `\\.\pipe\autostrada-<utente>-<nome>`; la sua DACL di default dà lettura a tutti, per questo chi
+   * si collega mostra anche un token (vedi `canale.ts`).
+   */
+  const canale = (nome: NomeCanale): string => {
+    const dichiarato = variabile('AUTOSTRADA_SOCKET')
+    const pipe = (voce: string) => `\\\\.\\pipe\\autostrada-${utente().replace(/\W/g, '_')}-${voce}`
+    const codici = dichiarato || (windows ? pipe('codici') : P.join(runtime(), 'autostrada.sock'))
+    if (nome === 'codici') return codici
+    if (nome === 'sessioni') return `${codici}.mod`
+    if (dichiarato) return variabile('AUTOSTRADA_APPROVA_SOCKET') || `${codici}.approva`
+    return variabile('AUTOSTRADA_APPROVA_SOCKET') || (windows ? pipe('approva') : P.join(runtime(), 'autostrada-approva.sock'))
+  }
+
+  /** Dove sta il token di un canale: accanto allo stato, con il nome del canale (o, per un indirizzo dato da fuori, il suo nome e un'impronta). */
+  const fileToken = (indirizzo: string): string => {
+    const nome = (windows ? /^\\\\\.\\pipe\\autostrada-[^-]*-(.+)$/.exec(indirizzo)?.[1] : undefined) ?? `${P.basename(indirizzo).replace(/[^\w.-]/g, '_')}-${crypto.createHash('sha256').update(indirizzo).digest('hex').slice(0, 8)}`
+    return P.join(runtime(), `autostrada-${nome}.token`)
+  }
 
   const normalizza = (p: string): string => {
     const pieno = P.resolve(p)
@@ -346,8 +374,10 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
       configOpencode: (c = casa()) => P.join(c, '.config', 'opencode'),
       worktrees: (c = casa()) => P.join(dati(c), 'autostrada', 'worktrees'),
       /** I socket: `XDG_RUNTIME_DIR` (o la cartella temporanea) su Linux, una cartella dell'app su Windows. */
-      runtime: () => (windows ? P.join(dati(), 'autostrada', 'run') : variabile('XDG_RUNTIME_DIR') || sistema.tmpdir()),
+      runtime,
     },
+    canale,
+    fileToken,
     normalizza,
     dentroA,
     nomeSicuro,

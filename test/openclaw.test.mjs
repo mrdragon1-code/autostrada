@@ -306,7 +306,8 @@ test('il lettore: salta righe enormi e JSON ostile, non si blocca su una FIFO, i
   }
 })
 
-test('il lettore: dopo la rotazione del file non perde le righe nuove né ripete le vecchie', async () => {
+// Su Windows scrittore e lettore stanno nello stesso processo: l'attesa sincrona della rinomina blocca il lettore, che non può chiudere il file.
+test('il lettore: dopo la rotazione del file non perde le righe nuove né ripete le vecchie', { skip: process.platform === 'win32' && 'scrittore e lettore nello stesso processo' }, async () => {
   const brain = cartella()
   const stop = []
   try {

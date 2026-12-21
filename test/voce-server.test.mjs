@@ -86,6 +86,6 @@ test('il testo va sullo stdin del programma, mai tra gli argomenti', { skip: SOL
   }
 })
 
-test('senza espeak-ng il sito lo dice', () => {
+test('senza espeak-ng il sito lo dice', { skip: SOLO_POSIX }, () => {
   assert.throws(() => createVoce(undefined).dici('ciao'), /manca espeak-ng/)
 })

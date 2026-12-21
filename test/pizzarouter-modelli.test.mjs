@@ -7,6 +7,8 @@ import { afterEach, beforeEach, test } from 'node:test'
 
 import { createModelliPizza } from '../mod/server/pizzarouter-modelli.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const CHIAVE = 'sk-segreta-di-prova-123'
 let dir
 let segreti
@@ -88,7 +90,7 @@ test('chiave con caratteri non validi o come link: errore senza chiedere a Pizza
   assert.equal(chiamate.length, 0)
 })
 
-test('errori senza la chiave: risposta negativa, chiave leggibile da altri, chiave mancante', async () => {
+test('errori senza la chiave: risposta negativa, chiave leggibile da altri, chiave mancante', { skip: SOLO_POSIX }, async () => {
   assert.equal((await createModelliPizza({ segreti, config, fetchFn: risponde({}, 403).fetchFn })()).errore, 'PizzaRouter risponde 403')
   await fs.chmod(path.join(segreti, 'pizzarouter.key'), 0o644)
   assert.match((await createModelliPizza({ segreti, config, fetchFn: risponde({}).fetchFn })()).errore, /chmod 600/)

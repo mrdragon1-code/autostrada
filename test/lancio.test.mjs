@@ -22,11 +22,13 @@ import {
   statoProfilo,
 } from '../mod/server/lancio.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SENTINELLA = 'SENTINELLA-SEGRETA-9f3a1c7d5e2b4a68-NON-DEVE-USCIRE'
 
 /** Una casa finta con i segreti dentro: ogni prova parte da zero. */
 function mondo() {
-  const casa = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lancio-')))
+  const casa = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lancio-')))
   const segreti = path.join(casa, '.config', 'opencode', 'secrets')
   const configurazioni = path.join(casa, '.config', 'autostrada', 'claude')
   fs.mkdirSync(segreti, { recursive: true })
@@ -79,7 +81,7 @@ test('i profili: solo abbonamento, pizzarouter e api:<nome>; ogni altra cosa è 
   }
 })
 
-test('l ambiente si costruisce da zero: niente chiavi, token o variabili di altri servizi ereditati', () => {
+test('l ambiente si costruisce da zero: niente chiavi, token o variabili di altri servizi ereditati', { skip: SOLO_POSIX }, () => {
   const { dove, pulisci } = mondo()
   try {
     for (const profilo of ['abbonamento', 'pizzarouter', 'api:lavoro']) {
@@ -107,7 +109,7 @@ test('l ambiente si costruisce da zero: niente chiavi, token o variabili di altr
   }
 })
 
-test('la chiave non esce mai: né da argv, né dall ambiente, né dalle impostazioni; si legge solo con apiKeyHelper', () => {
+test('la chiave non esce mai: né da argv, né dall ambiente, né dalle impostazioni; si legge solo con apiKeyHelper', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     for (const profilo of ['pizzarouter', 'api:lavoro']) {
@@ -129,7 +131,7 @@ test('la chiave non esce mai: né da argv, né dall ambiente, né dalle impostaz
   }
 })
 
-test('le opzioni di ogni corsa: impostazioni dell utente soltanto, niente MCP del progetto, niente storia, permessi chiesti al sito', () => {
+test('le opzioni di ogni corsa: impostazioni dell utente soltanto, niente MCP del progetto, niente storia, permessi chiesti al sito', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     const { argv } = costruisciLancio({ profilo: 'pizzarouter', modello: 'opus', maxTurni: 12, maxSpesa: 0.75, contesto: 'Progetto uno.', lettura: ['/note/uno'] }, dove, hook, {})
@@ -172,7 +174,7 @@ test('le opzioni di ogni corsa: impostazioni dell utente soltanto, niente MCP de
   }
 })
 
-test('il sandbox nasconde i segreti, le configurazioni, i socket e la cartella runtime; le regole negano Read e Edit', () => {
+test('il sandbox nasconde i segreti, le configurazioni, i socket e la cartella runtime; le regole negano Read e Edit', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     const privati = percorsiPrivati(dove)
@@ -194,7 +196,7 @@ test('il sandbox nasconde i segreti, le configurazioni, i socket e la cartella r
   }
 })
 
-test('una corsa su una copia isolata: le altre copie e le loro schede restano nascoste, la propria si legge e git non sale oltre', () => {
+test('una corsa su una copia isolata: le altre copie e le loro schede restano nascoste, la propria si legge e git non sale oltre', { skip: SOLO_POSIX }, () => {
   const { casa, dove, hook, pulisci } = mondo()
   try {
     const radice = path.join(casa, '.local', 'share', 'autostrada', 'worktrees')
@@ -220,7 +222,7 @@ test('una corsa su una copia isolata: le altre copie e le loro schede restano na
   }
 })
 
-test('una copia isolata con percorsi che il sandbox o git non saprebbero rispettare non si lancia', () => {
+test('una copia isolata con percorsi che il sandbox o git non saprebbero rispettare non si lancia', { skip: SOLO_POSIX }, () => {
   const { casa, dove, hook, pulisci } = mondo()
   try {
     const richiesta = { profilo: 'pizzarouter', modello: 'sonnet', maxTurni: 5, maxSpesa: 1 }
@@ -242,7 +244,7 @@ test('una copia isolata con percorsi che il sandbox o git non saprebbero rispett
   }
 })
 
-test('un agente di Claude Code: descrizione, prompt e strumenti passano; i suoi hook e il suo modello no', () => {
+test('un agente di Claude Code: descrizione, prompt e strumenti passano; i suoi hook e il suo modello no', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     const agente = { name: 'revisore', description: 'Rivede il codice', body: 'Sei un revisore.', tools: ['Read', 'Grep', 'Bash'], disallowedTools: ['WebFetch'], model: 'opus', effort: 'high', maxTurns: 40, color: undefined }
@@ -257,7 +259,7 @@ test('un agente di Claude Code: descrizione, prompt e strumenti passano; i suoi 
   }
 })
 
-test('il ragionamento passa a Claude Code solo se è uno dei livelli noti; senza, resta il suo predefinito', () => {
+test('il ragionamento passa a Claude Code solo se è uno dei livelli noti; senza, resta il suo predefinito', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     const base = { profilo: 'abbonamento', modello: 'sonnet', maxTurni: 30, maxSpesa: 1 }
@@ -288,7 +290,7 @@ test('i limiti: dentro l intervallo, o il valore predefinito se manca', () => {
   assert.throws(() => entro(2.5, LIMITI.maxTurni, 'turni', true), { status: 400 })
 })
 
-test('anche il comando completo rifiuta turni e spesa fuori misura, mai in argv', () => {
+test('anche il comando completo rifiuta turni e spesa fuori misura, mai in argv', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     const base = { profilo: 'abbonamento', modello: 'sonnet', maxTurni: 5, maxSpesa: 1 }
@@ -340,7 +342,7 @@ test('la cartella di lavoro è reale, non è la casa né un suo antenato né un 
 const finto = (stdout, code = 0) => async () => ({ code, stdout })
 const deps = esegui => ({ claude: 'claude', base: ESTRANEE, esegui })
 
-test('lo stato dell abbonamento: login non fatto, fatto, di un altro tipo, illeggibile; l email non esce', async () => {
+test('lo stato dell abbonamento: login non fatto, fatto, di un altro tipo, illeggibile; l email non esce', { skip: SOLO_POSIX }, async () => {
   const { dove, pulisci } = mondo()
   try {
     const mai = await statoProfilo('abbonamento', dove, deps(finto('')))
@@ -367,7 +369,7 @@ test('lo stato dell abbonamento: login non fatto, fatto, di un altro tipo, illeg
   }
 })
 
-test('lo stato di un profilo con chiave: il file c è, è tuo, normale e privato; la chiave non si legge', async () => {
+test('lo stato di un profilo con chiave: il file c è, è tuo, normale e privato; la chiave non si legge', { skip: SOLO_POSIX }, async () => {
   const { dove, pulisci } = mondo()
   try {
     const mai = async () => assert.fail('un profilo con chiave non chiede a claude')
@@ -420,7 +422,7 @@ function scriviProvider(dove, nome, descrizione) {
   fs.writeFileSync(path.join(dove.segreti, `provider-${nome}.key`), `${SENTINELLA}\n`, { mode: 0o600 })
 }
 
-test('un provider generico: indirizzo e modelli dal suo file, chiave solo con apiKeyHelper, cartella sua', () => {
+test('un provider generico: indirizzo e modelli dal suo file, chiave solo con apiKeyHelper, cartella sua', { skip: SOLO_POSIX }, () => {
   const { dove, hook, pulisci } = mondo()
   try {
     scriviProvider(dove, 'casa', { etichetta: 'Il mio router', baseUrl: 'https://router.example.com/', modelli: { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' } })
@@ -442,7 +444,7 @@ test('un provider generico: indirizzo e modelli dal suo file, chiave solo con ap
   }
 })
 
-test('un provider generico descritto male non si usa: solo modelli Claude, solo https o questo computer', async () => {
+test('un provider generico descritto male non si usa: solo modelli Claude, solo https o questo computer', { skip: SOLO_POSIX }, async () => {
   const { dove, pulisci } = mondo()
   try {
     const cattivi = {

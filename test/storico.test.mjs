@@ -184,7 +184,7 @@ test('quando il file supera il limite diventa .1 e se ne comincia uno nuovo; leg
     await storico.registra(voce({ id: 'corsa-nuova' }))
     assert.equal(righe(file).length, 1, 'il file nuovo ha solo la nuova')
     assert.ok(fs.existsSync(`${file}.1`))
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
     assert.deepEqual((await storico.leggi()).map(v => v.id), ['corsa-nuova', 'corsa-vecchia'])
 
     fs.appendFileSync(file, `${'y'.repeat(1000)}\n`.repeat(2200))

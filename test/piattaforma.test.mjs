@@ -9,6 +9,8 @@ import { test } from 'node:test'
 
 import { creaPiattaforma, esecutoreVero } from '../mod/server/piattaforma.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const COSTANTI = { X_OK: 1, O_NOFOLLOW: 256, O_NONBLOCK: 2048 }
 const SYSTEM = 'NT AUTHORITY\\SYSTEM'
 const ADMIN = 'BUILTIN\\Administrators'
@@ -427,7 +429,7 @@ test('Windows: la versione sincrona dà lo stesso giudizio e chiama icacls con i
   assert.deepEqual(registro.comandi, [{ file: SYS32('icacls'), args: [FILE] }])
 })
 
-test('Linux: verificaPrivato guarda proprietario e permessi, senza icacls', async () => {
+test('Linux: verificaPrivato guarda proprietario e permessi, senza icacls', { skip: SOLO_POSIX }, async () => {
   const { p, registro } = mondo({ sistema: 'linux' })
   const mio = process.getuid()
   assert.equal(await p.verificaPrivato('/k', { uid: mio, mode: 0o100600 }), undefined)

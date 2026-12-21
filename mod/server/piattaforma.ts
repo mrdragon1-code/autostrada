@@ -383,6 +383,12 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
     senzaBloccare: windows ? 0 : (file.constants.O_NONBLOCK ?? 0),
   } as const
 
+  /** Dove O_NOFOLLOW non esiste (Windows) un collegamento simbolico al posto del file si rifiuta guardandolo prima di aprire. */
+  const rifiutaCollegamento = async (percorso: string): Promise<void> => {
+    if (flagApertura.senzaSeguire !== 0) return
+    if ((await file.promises.lstat(percorso).catch(() => undefined))?.isSymbolicLink() === true) throw Object.assign(new Error('è un collegamento'), { code: 'ELOOP' })
+  }
+
   return {
     windows,
     /** Il sandbox dei comandi di Claude Code esiste solo su Linux (e macOS, WSL2): su Windows nativo no. */
@@ -393,6 +399,7 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
     comandoAvvioSito: windows ? 'autostrada-sito --avvia' : 'systemctl --user start autostrada-sito',
     nullDevice: sistema.devNull,
     flagApertura,
+    rifiutaCollegamento,
     cartelle: {
       home: casa,
       config,

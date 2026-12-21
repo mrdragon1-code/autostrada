@@ -55,6 +55,7 @@ export function followEventi(brain: string, fonte: Fonte, onEvent: (event: Offic
     busy = true
     let handle: fs.FileHandle | undefined
     try {
+      await piattaforma.rifiutaCollegamento(target)
       handle = await fs.open(target, constants.O_RDONLY | piattaforma.flagApertura.senzaBloccare | piattaforma.flagApertura.senzaSeguire)
       const info = await handle.stat()
       if (!info.isFile()) return

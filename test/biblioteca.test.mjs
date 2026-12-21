@@ -321,7 +321,7 @@ test('un vault tolto dalla configurazione lascia la biblioteca vuota; i file che
   configura([])
   const esito = await creaBiblioteca(brain, casa).aggiorna()
   assert.ok(esito.rimossi > 1)
-  assert.deepEqual(tutti(biblioteca).map(f => path.relative(biblioteca, f)).sort(), ['collegamento', 'mia/x.md', 'mio.txt', 'vault/mia-nota.md'])
+  assert.deepEqual(tutti(biblioteca).map(f => path.relative(biblioteca, f).replaceAll('\\', '/')).sort(), ['collegamento', 'mia/x.md', 'mio.txt', 'vault/mia-nota.md'])
   assert.equal(fs.readlinkSync(path.join(biblioteca, 'collegamento')), os.tmpdir())
 })
 

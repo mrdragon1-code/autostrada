@@ -9,6 +9,8 @@ import { after, test } from 'node:test'
 import { readRegular } from '../mod/server/brain-files.ts'
 import { creaRisolutoreVault, leggiVault, MAX_BYTE_VAULT, MAX_NOTE_VAULT, MAX_VOCI_VAULT, uriFile, uriSeNelRegistro } from '../mod/server/vault.ts'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SEGRETO = 'sk-ant-api03-' + 'Q7'.repeat(20)
 const STRETTO = /^obsidian:\/\/open\?(?:path|vault)=[A-Za-z0-9%._~-]+$/
 
@@ -213,7 +215,7 @@ test('il risolutore del vault segue Obsidian: percorso, nome del file o titolo, 
   assert.equal(risolvi(''), undefined)
 })
 
-test('«Apri in Obsidian» c\'è solo per un file in un vault che Obsidian conosce', async () => {
+test('«Apri in Obsidian» c\'è solo per un file in un vault che Obsidian conosce', { skip: SOLO_POSIX }, async () => {
   const { casa, scrivi } = mondo()
   const nelVault = path.join(casa, '.claude/cervello/progetti/uno/note/x.md')
   assert.equal(await uriSeNelRegistro(nelVault, casa), undefined, 'senza registro')

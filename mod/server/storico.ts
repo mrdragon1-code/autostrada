@@ -163,6 +163,7 @@ function daRiga(valore: unknown): VoceStorico | undefined {
 export async function leggiRigheJson(file: string): Promise<unknown[]> {
   let handle: fs.FileHandle | undefined
   try {
+    await piattaforma.rifiutaCollegamento(file)
     handle = await fs.open(file, constants.O_RDONLY | piattaforma.flagApertura.senzaBloccare | piattaforma.flagApertura.senzaSeguire)
     const info = await handle.stat()
     if (!info.isFile()) return []
@@ -199,6 +200,7 @@ export async function aggiungiRiga(file: string, riga: string): Promise<void> {
   const attuale = await fs.lstat(file).catch(() => undefined)
   if (attuale?.isFile() === true && attuale.size > MAX_BYTE) await fs.rename(file, `${file}.1`)
   // Senza attendere: se al posto del file c'è una pipe senza chi legge, si fallisce invece di restare fermi.
+  await piattaforma.rifiutaCollegamento(file)
   const handle = await fs.open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | piattaforma.flagApertura.senzaSeguire | piattaforma.flagApertura.senzaBloccare, 0o600)
   try {
     if (!(await handle.stat()).isFile()) throw Object.assign(new Error('non è un file normale'), { code: 'ENOTFILE' })

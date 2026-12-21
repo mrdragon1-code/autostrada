@@ -47,7 +47,7 @@ test('chi legge quale cartella: Claude Code solo ~/.claude, opencode anche ~/.ag
   assert.deepEqual(per(vista, 'solo-oc').da, { 'claude-code': null, opencode: 'opencode', openclaw: null })
   assert.deepEqual(per(vista, 'solo-claw').da, { 'claude-code': null, opencode: null, openclaw: 'openclaw' })
   assert.equal(per(vista, 'pdf').descrizione, 'Legge i PDF')
-  assert.equal(per(vista, 'pdf').posti[0].percorso, '~/.claude/skills/synced/uuid-1/pdf')
+  assert.equal(per(vista, 'pdf').posti[0].percorso.replaceAll('\\', '/'), '~/.claude/skills/synced/uuid-1/pdf')
   const conteggi = Object.fromEntries(vista.radici.map(r => [r.id, r.skill]))
   assert.deepEqual(conteggi, { claude: 1, 'claude-ai': 1, agents: 1, opencode: 1, openclaw: 1 })
 })

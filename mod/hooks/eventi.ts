@@ -43,6 +43,20 @@ export function scriviEvento(brain: string, fonte: Fonte, event: Evento): void {
   if (size > MAX_BYTES) ruota(path)
 }
 
+/** Su Windows sostituire un file che qualcuno ha aperto in quel momento (il lettore del sito) fallisce per un attimo: si riprova brevemente. */
+function rinomina(da: string, a: string): void {
+  for (let tentativo = 1; ; tentativo++) {
+    try {
+      renameSync(da, a)
+      return
+    } catch (err) {
+      const codice = (err as NodeJS.ErrnoException).code
+      if (tentativo >= 40 || (codice !== 'EPERM' && codice !== 'EBUSY' && codice !== 'EACCES')) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+    }
+  }
+}
+
 /** Tiene le ultime righe. Con un file nuovo e un rename chi sta leggendo non vede mai il file a metà. */
 function ruota(path: string): void {
   // Si legge al più la coda del file: uno diventato enorme non va caricato tutto nel processo che scrive.
@@ -62,7 +76,7 @@ function ruota(path: string): void {
   const tmp = `${path}.${process.pid}.tmp`
   try {
     writeFileSync(tmp, `${lines.slice(-KEEP_LINES).join('\n')}\n`)
-    renameSync(tmp, path)
+    rinomina(tmp, path)
   } catch (err) {
     // Un file temporaneo a metà (disco pieno) non deve restare.
     try {

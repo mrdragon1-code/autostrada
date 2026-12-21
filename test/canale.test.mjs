@@ -307,7 +307,7 @@ test('Windows (finto): si ascolta senza permessi da guardare, il token si scrive
 
 // ---------- Chi si collega ----------
 
-test('il client legge il token solo da un file privato e valido', async () => {
+test('il client legge il token solo da un file privato e valido', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const file = path.join(dir, 'token')
     const canali = creaCanali()
@@ -338,7 +338,7 @@ test('il client legge il token solo da un file privato e valido', async () => {
   })
 })
 
-test('Windows (finto): su un indirizzo rimasto da un sito morto la pipe non si libera da fuori: listen dice che è occupata e il token non si scrive', async () => {
+test('Windows (finto): su un indirizzo rimasto da un sito morto la pipe non si libera da fuori: listen dice che è occupata e il token non si scrive', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const indirizzo = path.join(dir, 'rimasto.sock')
     const morto = spawn(process.execPath, ['-e', "require('node:net').createServer().listen(process.argv[1], () => console.log('pronto'))", indirizzo], { stdio: ['ignore', 'pipe', 'inherit'] })
@@ -385,7 +385,7 @@ async function sitoCon(dir, gestore, indirizzo) {
   return { canali, canale: await canali.apri(indirizzo, gestore, { attesaTokenMs: 300 }), fileToken: canali.fileToken(indirizzo) }
 }
 
-test('entra: manda il token; senza, o con un file che altri leggono, non arriva al sito', async () => {
+test('entra: manda il token; senza, o con un file che altri leggono, non arriva al sito', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const indirizzo = path.join(dir, 'codici.sock')
     let viste = 0
@@ -416,7 +416,7 @@ test('entra: manda il token; senza, o con un file che altri leggono, non arriva 
   })
 })
 
-test('ponte: manda il token e poi gira le righe nei due versi; con un file non privato non si collega', async () => {
+test('ponte: manda il token e poi gira le righe nei due versi; con un file non privato non si collega', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const indirizzo = path.join(dir, 'codici.sock')
     const sessioni = `${indirizzo}.mod`
@@ -448,7 +448,7 @@ test('ponte: manda il token e poi gira le righe nei due versi; con un file non p
   })
 })
 
-test('l hook delle approvazioni: col token del file privato ottiene la risposta, senza o con un file sbagliato nega', async () => {
+test('l hook delle approvazioni: col token del file privato ottiene la risposta, senza o con un file sbagliato nega', { skip: SOLO_POSIX }, async () => {
   await inCartella(async dir => {
     const indirizzo = path.join(dir, 'approva.sock')
     const richieste = []
@@ -483,7 +483,7 @@ test('l hook delle approvazioni: col token del file privato ottiene la risposta,
   })
 })
 
-test('il lancio passa all hook solo il percorso del file del token, mai il token; su Linux gli argomenti restano quelli di sempre', () => {
+test('il lancio passa all hook solo il percorso del file del token, mai il token; su Linux gli argomenti restano quelli di sempre', { skip: SOLO_POSIX }, () => {
   const dove = { home: '/h', configurazioni: '/h/c', segreti: '/h/s', runtime: undefined, nascosti: [] }
   const accesso = { profilo: 'abbonamento', etichetta: 'Abbonamento', configDir: '/h/c/abbonamento' }
   const base = { node: '/usr/bin/node', script: '/sito/approva-hook.mjs', socket: '/run/a.sock', run: 'r1' }

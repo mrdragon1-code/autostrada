@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
+const SOLO_POSIX = process.platform === 'win32' && 'presuppone Linux: permessi 0o600, FIFO, socket Unix o script #!/bin/sh'
+
 const SCRIPT = path.join(import.meta.dirname, '..', 'mod', 'server', 'approva-hook.mjs')
 
 /** Un sito finto sul socket: `comportamento(conn, richiesta)` decide cosa fare. */
@@ -65,7 +67,7 @@ const nega = esito => {
 }
 const riga = valore => `${JSON.stringify(valore)}\n`
 
-test('consenti: la risposta del sito arriva a Claude Code, e il sito riceve corsa, strumento e comando', async () => {
+test('consenti: la risposta del sito arriva a Claude Code, e il sito riceve corsa, strumento e comando', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'allow' })),
     async ({ socket, viste }) => {
@@ -77,7 +79,7 @@ test('consenti: la risposta del sito arriva a Claude Code, e il sito riceve cors
   )
 })
 
-test('nega: col messaggio del sito se c è, con quello di sempre altrimenti', async () => {
+test('nega: col messaggio del sito se c è, con quello di sempre altrimenti', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'deny', message: 'Troppo lunga.' })),
     async ({ socket }) => {
@@ -92,7 +94,7 @@ test('nega: col messaggio del sito se c è, con quello di sempre altrimenti', as
   )
 })
 
-test('ogni risposta che non sia esattamente "allow" è un rifiuto', async () => {
+test('ogni risposta che non sia esattamente "allow" è un rifiuto', { skip: SOLO_POSIX }, async () => {
   for (const risposta of [{ decision: 'ALLOW' }, { decision: true }, { decision: 'allow-always' }, { decision: ['allow'] }, { allow: true }, {}, [], 'allow', null, 7]) {
     await conSito(
       conn => conn.end(riga(risposta)),
@@ -107,7 +109,7 @@ test('ogni risposta che non sia esattamente "allow" è un rifiuto', async () => 
   }
 })
 
-test('il messaggio del sito si accorcia, e il testo che non è testo non passa', async () => {
+test('il messaggio del sito si accorcia, e il testo che non è testo non passa', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'deny', message: 'x'.repeat(900) })),
     async ({ socket }) => {
@@ -122,7 +124,7 @@ test('il messaggio del sito si accorcia, e il testo che non è testo non passa',
   )
 })
 
-test('senza risposta in tempo nega: il sito tace, chiude, o non c è', async () => {
+test('senza risposta in tempo nega: il sito tace, chiude, o non c è', { skip: SOLO_POSIX }, async () => {
   await conSito(undefined, async ({ socket }) => {
     const esito = await esegui({ socket, input: bash('ls'), wait: 300 })
     nega(esito)
@@ -144,14 +146,14 @@ test('senza risposta in tempo nega: il sito tace, chiude, o non c è', async () 
   }
 })
 
-test('una risposta enorme senza fine riga non fa aspettare né consente', async () => {
+test('una risposta enorme senza fine riga non fa aspettare né consente', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.write('a'.repeat(5000)),
     async ({ socket }) => nega(await esegui({ socket, input: bash('ls'), wait: 1500 })),
   )
 })
 
-test('la prima risposta vince', async () => {
+test('la prima risposta vince', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'allow' }) + riga({ decision: 'deny' })),
     async ({ socket }) => assert.equal((await esegui({ socket, input: bash('ls') })).decisione.decision.behavior, 'allow'),
@@ -162,7 +164,7 @@ test('la prima risposta vince', async () => {
   )
 })
 
-test('una richiesta che non si legge o è incompleta si nega senza disturbare il sito', async () => {
+test('una richiesta che non si legge o è incompleta si nega senza disturbare il sito', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'allow' })),
     async ({ socket, viste }) => {
@@ -175,7 +177,7 @@ test('una richiesta che non si legge o è incompleta si nega senza disturbare il
   )
 })
 
-test('un comando troppo lungo da leggere si nega subito, senza chiedere al sito', async () => {
+test('un comando troppo lungo da leggere si nega subito, senza chiedere al sito', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'allow' })),
     async ({ socket, viste }) => {
@@ -190,7 +192,7 @@ test('un comando troppo lungo da leggere si nega subito, senza chiedere al sito'
   )
 })
 
-test('quello che si approva dipende dallo strumento: il comando, il file, l indirizzo, altrimenti gli argomenti', async () => {
+test('quello che si approva dipende dallo strumento: il comando, il file, l indirizzo, altrimenti gli argomenti', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'allow' })),
     async ({ socket, viste }) => {
@@ -219,7 +221,7 @@ test('quello che si approva dipende dallo strumento: il comando, il file, l indi
   )
 })
 
-test('un hook senza socket o senza corsa nega, anche con un sito pronto a consentire', async () => {
+test('un hook senza socket o senza corsa nega, anche con un sito pronto a consentire', { skip: SOLO_POSIX }, async () => {
   await conSito(
     conn => conn.end(riga({ decision: 'allow' })),
     async ({ viste }) => {

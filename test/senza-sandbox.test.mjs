@@ -110,7 +110,7 @@ test('Windows: nell\'ambiente passa quello che serve a un programma per partire,
   assert.equal(env.LANG, undefined, 'su Windows non si inventa una lingua POSIX')
 })
 
-test('Linux: le impostazioni e il lancio sono identici a prima, anche con il consenso senza sandbox', async () => {
+test('Linux: le impostazioni e il lancio sono identici a prima, anche con il consenso senza sandbox', { skip: SOLO_POSIX }, async () => {
   const istantanea = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'impostazioni-linux.json'), 'utf8'))
   const dove = { home: '/home/prova', configurazioni: '/home/prova/.config/autostrada/claude', segreti: '/home/prova/.config/opencode/secrets', runtime: '/run/user/1000', nascosti: ['/run/user/1000/a.sock', '/run/user/1000/b.sock'] }
   const hook = { node: '/usr/bin/node', script: '/sito/approva-hook.mjs', socket: '/run/user/1000/approva.sock', run: 'abc123' }
@@ -224,7 +224,7 @@ const aspetta = async (condizione, ms = 8000) => {
 }
 const senzaSandboxDisponibile = { ...piattaforma, sandboxDisponibile: false }
 
-test('senza sandbox disponibile e senza il consenso la corsa non parte, e il messaggio dice cosa fare', async () => {
+test('senza sandbox disponibile e senza il consenso la corsa non parte, e il messaggio dice cosa fare', { skip: SOLO_POSIX }, async () => {
   const m = corsa(senzaSandboxDisponibile)
   await m.esecuzione.ascolta()
   try {
@@ -237,7 +237,7 @@ test('senza sandbox disponibile e senza il consenso la corsa non parte, e il mes
   }
 })
 
-test('con il consenso la corsa parte senza blocco sandbox, senza sandbox nell\'init, e lo storico lo ricorda', async () => {
+test('con il consenso la corsa parte senza blocco sandbox, senza sandbox nell\'init, e lo storico lo ricorda', { skip: SOLO_POSIX }, async () => {
   const m = corsa(senzaSandboxDisponibile)
   await m.esecuzione.ascolta()
   try {
@@ -255,7 +255,7 @@ test('con il consenso la corsa parte senza blocco sandbox, senza sandbox nell\'i
   }
 })
 
-test('con il sandbox disponibile (Linux) il consenso scritto nel file non conta: il sandbox resta acceso e obbligatorio', async () => {
+test('con il sandbox disponibile (Linux) il consenso scritto nel file non conta: il sandbox resta acceso e obbligatorio', { skip: SOLO_POSIX }, async () => {
   const m = corsa(piattaforma)
   await m.esecuzione.ascolta()
   try {

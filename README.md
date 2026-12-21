@@ -101,7 +101,7 @@ Con l'installer: `./install.sh --con-codex --con-antigravity --con-gemini-cli`, 
 - **Chiavi**: nei file va solo `AUTOSTRADA_CLIENT` (e `AUTOSTRADA_BRAIN`/`AUTOSTRADA_CLAUDE` se le hai impostate); mai chiavi API.
 - **hcom** (comunicazione tra agenti Claude, Codex e Gemini/Antigravity) non è incluso né installato: vedi [docs/HCOM.md](docs/HCOM.md).
 
-**Stato**: su Linux, con Codex 0.179.0 e `agy` 1.6.0 veri, i due programmi leggono la registrazione (`codex mcp get`, `agy mcp list`) e il server risponde all'handshake. **Non è verificato** che un modello li chiami in una sessione vera, né nulla su Windows (percorsi di Codex e Antigravity, `$CODEX_HOME`), né Gemini CLI. Se lo provi, segnala l'esito.
+**Stato** (provato su Linux il 2026-12-21): **Antigravity** (`agy` 1.6.0) in sessione vera, senza istruzioni a parte, ha chiamato `cervello_cerca` e ha dato lo stesso numero di risultati della chiamata diretta (18). **Codex** (0.179.0): `codex doctor` carica la configurazione, il suo `app-server` avvia il server e vede i 9 strumenti (senza `diario_salva`), e `codex debug prompt-input` mostra il blocco di istruzioni nel prompt; **la chiamata da parte del modello non è provata** (serve `codex login`). Non verificato: Windows (percorsi di Codex e Antigravity, `$CODEX_HOME`) e Gemini CLI. Se lo provi, segnala l'esito.
 
 ## Limiti
 

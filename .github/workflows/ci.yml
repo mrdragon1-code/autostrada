@@ -12,6 +12,7 @@ jobs:
   prove:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +33,7 @@ jobs:
       - name: Test
         shell: bash
         continue-on-error: ${{ runner.os == 'Windows' }}
-        run: node --test "test/*.test.mjs" > test-out.txt 2>&1
+        run: node --test --test-timeout=90000 "test/*.test.mjs" > test-out.txt 2>&1
       - name: Diagnosi
         if: always() && runner.os == 'Linux'
         run: node scripts/diagnosi.mjs

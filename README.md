@@ -90,7 +90,7 @@ Poi si chiude del tutto l'app e la si riapre. La voce punta a questo file: se la
 ## Installazione
 
 ```
-git clone https://github.com/<utente>/autostrada.git && cd autostrada
+git clone https://github.com/mrdragon1-code/autostrada.git && cd autostrada
 ./install.sh
 ```
 

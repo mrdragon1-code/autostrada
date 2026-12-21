@@ -5,7 +5,7 @@ Solo Linux (il sito usa systemd e socket Unix). Requisiti: **Node 24+**, **git**
 ## Veloce
 
 ```
-git clone https://github.com/<utente>/autostrada.git
+git clone https://github.com/mrdragon1-code/autostrada.git
 cd autostrada
 ./install.sh
 ```

@@ -34,13 +34,26 @@ jobs:
         shell: bash
         continue-on-error: ${{ runner.os == 'Windows' }}
         run: node --test --test-timeout=90000 "test/*.test.mjs" > test-out.txt 2>&1
-      - name: Diagnosi
-        if: always() && runner.os == 'Linux'
-        run: node scripts/diagnosi.mjs
-      - name: Riassunto dei test falliti
+      - name: Riassunto dei test falliti (1)
         if: always()
         shell: bash
-        run: node scripts/riassunto-test.mjs test-out.txt
+        run: node scripts/riassunto-test.mjs test-out.txt 0 10
+      - name: Riassunto dei test falliti (2)
+        if: always()
+        shell: bash
+        run: node scripts/riassunto-test.mjs test-out.txt 10 10
+      - name: Riassunto dei test falliti (3)
+        if: always()
+        shell: bash
+        run: node scripts/riassunto-test.mjs test-out.txt 20 10
+      - name: Riassunto dei test falliti (4)
+        if: always()
+        shell: bash
+        run: node scripts/riassunto-test.mjs test-out.txt 30 10
+      - name: Riassunto dei test falliti (5)
+        if: always()
+        shell: bash
+        run: node scripts/riassunto-test.mjs test-out.txt 40 10
 
   opencode:
     name: opencode (bun)

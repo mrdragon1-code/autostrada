@@ -304,7 +304,7 @@ test('rimuoviForzato: se rm non riesce, un albero più profondo di PATH_MAX con 
     for (let i = 6000; i > 0; i--) { process.chdir('..'); if (i === 5000) fs.chmodSync('xxxxxxxxxx', 0); if (i === 3000) fs.chmodSync('xxxxxxxxxx', 0o500) }
   `
   execFileSync(process.execPath, ['-e', costruisci, base])
-  const p = creaPiattaforma({ esecutore: { ...esecutoreVero, esegui: (f, a, e, ms, cwd) => (f === 'rm' ? Promise.resolve({ code: 1, stdout: '' }) : esecutoreVero.esegui(f, a, e, ms, cwd)) } })
+  const p = creaPiattaforma({ esecutore: { ...esecutoreVero, esegui: (f, a, e, ms, cwd) => (f === 'rm' || f === 'chmod' ? Promise.resolve({ code: 1, stdout: '' }) : esecutoreVero.esegui(f, a, e, ms, cwd)) } })
   await p.rimuoviForzato(base)
   await assert.rejects(fs.stat(base), { code: 'ENOENT' })
 })

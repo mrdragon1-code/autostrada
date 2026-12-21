@@ -74,7 +74,7 @@ for (;;) {
     if (sotto === undefined && fs.lstatSync(nome).isDirectory()) sotto = nome
     else if (!fs.lstatSync(nome).isDirectory()) fs.unlinkSync(nome)
   }
-  if (sotto !== undefined) { process.chdir(sotto); scendi.push(sotto); continue }
+  if (sotto !== undefined) { try { fs.chmodSync(sotto, 0o700) } catch {} process.chdir(sotto); scendi.push(sotto); continue }
   if (scendi.length === 0) break
   process.chdir('..')
   fs.rmdirSync(scendi.pop())

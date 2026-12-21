@@ -9,7 +9,8 @@ const escapa = s => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, 
 
 console.log(`test ${conteggio('tests')}, passati ${conteggio('pass')}, falliti ${conteggio('fail')}, saltati ${conteggio('skipped')}`)
 if (falliti.length > 0) {
-  const messaggio = [...falliti.slice(0, 60), '', ...dettagli].join('\n').slice(0, 15000)
+  const dettaglio = testo.includes('✖ failing tests:') ? testo.slice(testo.indexOf('✖ failing tests:')) : ''
+  const messaggio = [...falliti.slice(0, 60), '', ...dettagli, '', dettaglio].join('\n').slice(0, 60000)
   console.log(`::error title=Test falliti::${escapa(messaggio)}`)
 }
 

@@ -34,6 +34,7 @@ import {
   type ProfiloVisto,
 } from './lancio.ts'
 import type { OfficeEvent } from './office.ts'
+import { piattaforma } from './piattaforma.ts'
 import type { Consumi, Storico, VoceStorico } from './storico.ts'
 
 const MAX_CORSE = 3
@@ -231,17 +232,7 @@ function riapre(istante: unknown): string {
 /** Dove sta `claude`: la variabile, poi il PATH, poi la cartella dove lo installa l'installer ufficiale. */
 export function trovaClaude(env: NodeJS.ProcessEnv, home: string): string {
   if (env.AUTOSTRADA_CLAUDE_BIN) return env.AUTOSTRADA_CLAUDE_BIN
-  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
-    if (!path.isAbsolute(dir)) continue
-    const file = path.join(dir, 'claude')
-    try {
-      fss.accessSync(file, fss.constants.X_OK)
-      return file
-    } catch {
-      // Non è in questa cartella.
-    }
-  }
-  return path.join(home, '.local', 'bin', 'claude')
+  return piattaforma.trovaEseguibile('claude', env) ?? piattaforma.claudePredefinito(home)
 }
 
 /** Vero se qualcuno ascolta già su questo socket (un altro sito): non gli si toglie il file di sotto. Un socket rimasto da un sito morto rifiuta la connessione. */
@@ -316,10 +307,10 @@ export function createEsecuzione(opz: Opzioni) {
     c.timers.add(t)
   }
 
-  /** Il segnale a tutto il gruppo del processo (nasce con `detached`): anche ai figli che Claude ha avviato. */
+  /** Il segnale a tutto il gruppo del processo (nasce con `detached`; su Windows si toglie l'albero): anche ai figli che Claude ha avviato. */
   const segnala = (c: Interna, segnale: NodeJS.Signals) => {
     try {
-      if (c.figlio.pid !== undefined) process.kill(-c.figlio.pid, segnale)
+      if (c.figlio.pid !== undefined) piattaforma.chiudiAlbero(c.figlio, segnale)
     } catch {
       // Il gruppo non c'è più: la corsa è già finita.
     }
@@ -328,14 +319,9 @@ export function createEsecuzione(opz: Opzioni) {
   /** Il gruppo ha ancora dei processi (anche se `claude` è uscito): potrebbero scrivere. Un permesso negato (EPERM) vuol dire che il gruppo c'è. */
   const gruppoVivo = (c: Interna): boolean => {
     if (c.gruppoMorto || c.figlio.pid === undefined) return false
-    try {
-      process.kill(-c.figlio.pid, 0)
-      return true
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EPERM') return true
-      c.gruppoMorto = true
-      return false
-    }
+    if (piattaforma.alberoVivo(c.figlio.pid)) return true
+    c.gruppoMorto = true
+    return false
   }
 
   const prenota = (id: string, profilo: string) => {
@@ -454,6 +440,10 @@ export function createEsecuzione(opz: Opzioni) {
     }
     if (c.scalata) return
     c.scalata = true
+    if (!piattaforma.segnaliGraduali) {
+      segnala(c, 'SIGKILL')
+      return
+    }
     segnala(c, 'SIGINT')
     timer(c, daSigterm, () => segnala(c, 'SIGTERM'))
     timer(c, daSigkill, () => segnala(c, 'SIGKILL'))
@@ -680,7 +670,7 @@ export function createEsecuzione(opz: Opzioni) {
       await fs.mkdir(accesso.configDir, { recursive: true, mode: 0o700 })
       let figlio: ChildProcess
       try {
-        figlio = spawn(opz.claude, lancio.argv, { env: lancio.env, cwd: lavoro, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+        figlio = spawn(opz.claude, lancio.argv, { env: lancio.env, cwd: lavoro, stdio: ['pipe', 'pipe', 'pipe'], ...piattaforma.opzioniFiglio })
       } catch {
         throw new HttpError(500, 'non riesco ad avviare Claude Code')
       }

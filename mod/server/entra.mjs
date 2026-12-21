@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // `autostrada-sito`: chiede al sito in esecuzione un link d'ingresso nuovo (vale una volta, 5 minuti) e lo apre nel browser.
-import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+
+import { piattaforma } from './piattaforma.ts'
 
 const SOCKET = process.env.AUTOSTRADA_SOCKET || path.join(process.env.XDG_RUNTIME_DIR || os.tmpdir(), 'autostrada.sock')
 
@@ -29,7 +30,7 @@ conn.on('data', chunk => {
   }
 })
 conn.on('error', () => {
-  console.error('Il sito non è acceso. Avvialo con: systemctl --user start autostrada-sito')
+  console.error(`Il sito non è acceso. Avvialo con: ${piattaforma.comandoAvvioSito}`)
   process.exitCode = 1
 })
 conn.on('close', () => {
@@ -48,5 +49,5 @@ conn.on('close', () => {
   }
   const url = `http://127.0.0.1:${port}/?c=${encodeURIComponent(code)}`
   console.log(url)
-  if (!process.argv.includes('--stampa')) spawn('xdg-open', [url], { stdio: 'ignore', detached: true }).on('error', () => undefined).unref()
+  if (!process.argv.includes('--stampa')) piattaforma.apriBrowser(url)
 })

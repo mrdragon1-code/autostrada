@@ -18,6 +18,7 @@ import { creaRisolutore } from '../hooks/grafo.ts'
 import { toNote, type Note } from '../hooks/notes.ts'
 import { redact } from '../hooks/redact.ts'
 import { readRegular } from './brain-files.ts'
+import { piattaforma } from './piattaforma.ts'
 
 /** Quanti vault, quante note per vault, quanto in fondo, quanto grande è una nota, quanti byte di note in tutto per vault e quante voci di cartella si esaminano: oltre si lascia stare. */
 export const MAX_VAULT = 3
@@ -60,14 +61,11 @@ export const uriFile = (file: string) => `obsidian://open?path=${codifica(file)}
 export const uriVault = (nome: string) => `obsidian://open?vault=${codifica(nome)}`
 
 /** `file` sta dentro `radice` (e non è `radice`). */
-const dentro = (radice: string, file: string) => {
-  const rel = path.relative(radice, file)
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
-}
+const dentro = (radice: string, file: string) => piattaforma.dentroA(radice, file) && piattaforma.normalizza(radice) !== piattaforma.normalizza(file)
 
 /** `~/…` diventa un percorso sotto `casa`; un percorso non assoluto non vale. */
 function espandi(voce: string, casa: string): string | undefined {
-  const p = voce === '~' ? casa : voce.startsWith('~/') ? path.join(casa, voce.slice(2)) : voce
+  const p = piattaforma.espandiCasa(voce, casa) ?? voce
   return path.isAbsolute(p) ? path.resolve(p) : undefined
 }
 
@@ -211,7 +209,10 @@ export function creaRisolutoreVault(vault: readonly Vault[]): (target: string) =
   }
 }
 
-const REGISTRI = (casa: string) => [path.join(casa, '.config', 'obsidian', 'obsidian.json'), path.join(casa, '.var', 'app', 'md.obsidian.Obsidian', 'config', 'obsidian', 'obsidian.json')]
+const REGISTRI = (casa: string) => [
+  path.join(piattaforma.cartelle.config(casa), 'obsidian', 'obsidian.json'),
+  ...(piattaforma.windows ? [] : [path.join(casa, '.var', 'app', 'md.obsidian.Obsidian', 'config', 'obsidian', 'obsidian.json')]),
+]
 
 /**
  * Se un file sta in un vault che Obsidian conosce (il suo registro dei vault), l'indirizzo che lo apre; altrimenti niente:

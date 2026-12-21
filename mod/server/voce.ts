@@ -2,10 +2,9 @@
 // Il browser non serve: su Linux Firefox parla solo con speech-dispatcher, che spesso non c'è.
 // Una frase alla volta, in coda; "interrompi" toglie quella in corso e la coda (una domanda diretta passa avanti agli avvisi).
 import { spawn, type ChildProcess } from 'node:child_process'
-import fs from 'node:fs'
-import path from 'node:path'
 
 import { HttpError } from './brain-files.ts'
+import { piattaforma } from './piattaforma.ts'
 
 /** Una frase più lunga non è un avviso né un riassunto: si taglia. */
 export const MAX_TESTO = 1000
@@ -18,16 +17,7 @@ export type Avvia = (testo: string) => ChildProcess
 /** Il programma della voce nel PATH (o quello di `AUTOSTRADA_VOCE_BIN`); undefined se non c'è. */
 export function trovaEspeak(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (env.AUTOSTRADA_VOCE_BIN !== undefined) return env.AUTOSTRADA_VOCE_BIN === '' ? undefined : env.AUTOSTRADA_VOCE_BIN
-  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
-    const file = path.join(dir, 'espeak-ng')
-    try {
-      fs.accessSync(file, fs.constants.X_OK)
-      return file
-    } catch {
-      // Non è in questa cartella.
-    }
-  }
-  return undefined
+  return piattaforma.trovaEseguibile('espeak-ng', env)
 }
 
 export const avviaEspeak =
@@ -74,14 +64,14 @@ export function createVoce(avvia: Avvia | undefined) {
   /** La frase in corso resta `corrente` finché il processo non è uscito: anche con tante interruzioni di fila ne vive uno solo. */
   function zitto() {
     coda.length = 0
-    corrente?.kill('SIGTERM')
+    if (corrente !== undefined) piattaforma.chiudiAlbero(corrente, 'SIGTERM', { gruppo: false })
   }
 
   return {
     disponibile: avvia !== undefined,
     /** Mette in coda una frase; con `interrompi` prima tace. Risponde false se la coda è piena. */
     dici(testo: unknown, interrompi = false): boolean {
-      if (avvia === undefined) throw new HttpError(503, 'manca espeak-ng: installalo per sentire la voce')
+      if (avvia === undefined) throw new HttpError(503, piattaforma.windows ? 'sintesi vocale non disponibile su Windows' : 'manca espeak-ng: installalo per sentire la voce')
       const pulito = pulisci(testo)
       if (interrompi) zitto()
       if (coda.length >= MAX_CODA) return false

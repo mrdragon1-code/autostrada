@@ -4,6 +4,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { piattaforma } from './piattaforma.ts'
+
 const URL_MODELLI = 'https://app.pizzarouter.xyz/v1/models'
 const VALIDITA_MS = 10 * 60_000
 /** Anche con «chiedi di nuovo», PizzaRouter si chiede al più una volta in questo tempo. */
@@ -35,7 +37,10 @@ async function leggiChiave(segreti: string): Promise<string> {
   const info = await fs.lstat(file).catch(() => undefined)
   if (info === undefined) throw new ErrorePizza('manca la chiave di PizzaRouter')
   if (!info.isFile() || info.size > MAX_CHIAVE) throw new ErrorePizza('il file della chiave di PizzaRouter non è un file normale')
-  if ((info.mode & 0o077) !== 0) throw new ErrorePizza('il file della chiave di PizzaRouter è leggibile da altri: chmod 600')
+  const problema = await piattaforma.verificaPrivato(file, info)
+  if (problema === 'non-tuo') throw new ErrorePizza('il file della chiave di PizzaRouter non è tuo')
+  if (problema === 'esposto') throw new ErrorePizza(`il file della chiave di PizzaRouter è leggibile da altri: ${piattaforma.rimedioPrivato(file)}`)
+  if (problema === 'non-verificabile') throw new ErrorePizza('non riesco a controllare i permessi del file della chiave di PizzaRouter')
   const chiave = (await fs.readFile(file, 'utf8')).trim()
   if (chiave === '') throw new ErrorePizza('la chiave di PizzaRouter è vuota')
   if (!/^[\x21-\x7e]+$/.test(chiave)) throw new ErrorePizza('la chiave di PizzaRouter contiene caratteri non validi')

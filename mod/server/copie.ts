@@ -15,6 +15,7 @@ import path from 'node:path'
 
 import { redact } from '../hooks/redact.ts'
 import { HttpError, readRegular, writeAtomic } from './brain-files.ts'
+import { piattaforma } from './piattaforma.ts'
 
 const MB = 1024 * 1024
 const ID = /^[0-9a-f]{16}$/
@@ -111,7 +112,7 @@ const GIT_BASE = [
   '-c',
   'core.fsmonitor=false',
   '-c',
-  'core.hooksPath=/dev/null',
+  `core.hooksPath=${piattaforma.nullDevice}`,
   '-c',
   'core.untrackedCache=false',
   '-c',
@@ -131,12 +132,11 @@ const DIFF = ['diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textc
 /** L'ambiente di git: da zero, senza la configurazione dell'utente né di sistema. */
 function ambienteGit(extra: Record<string, string> = {}): Record<string, string> {
   return {
-    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+    ...piattaforma.ambienteSistema(),
     LC_ALL: 'C',
-    HOME: '/nonexistent',
-    XDG_CONFIG_HOME: '/nonexistent',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_SYSTEM: '/dev/null',
+    ...piattaforma.homeFinta(),
+    GIT_CONFIG_GLOBAL: piattaforma.nullDevice,
+    GIT_CONFIG_SYSTEM: piattaforma.nullDevice,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_ATTR_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
@@ -151,12 +151,11 @@ function ambienteGit(extra: Record<string, string> = {}): Record<string, string>
 /** Avvia git senza shell. Legge al più `max` byte di uscita (poi lo ferma e dice `troncato`) e lo ferma se ci mette troppo. */
 function eseguiGit(git: string, args: readonly string[], { cwd, env, input, max = LIMITI_COPIE.byteElenco, ms = LIMITI_COPIE.attesaMs }: Prova): Promise<Esito> {
   return new Promise((resolve, reject) => {
-    const figlio = spawn(git, args, { cwd, env, detached: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
+    const figlio = spawn(git, args, { cwd, env, ...piattaforma.opzioniFiglio, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
     // Ferma git e quello che ha avviato (è a capo di un gruppo suo): uno rimasto vivo terrebbe aperta l'uscita e il comando non finirebbe mai.
     const ferma = () => {
       try {
-        if (figlio.pid === undefined) figlio.kill('SIGKILL')
-        else process.kill(-figlio.pid, 'SIGKILL')
+        piattaforma.chiudiAlbero(figlio, 'SIGKILL')
       } catch {
         figlio.kill('SIGKILL')
       }
@@ -239,26 +238,18 @@ function percorsoRelativo(valore: unknown): string {
 /** Toglie quello che non può stare in un nome o in un indirizzo di posta. */
 const pulita = (valore: string, max: number) => valore.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, max)
 
-/** Uno strumento di sistema con il solo PATH. `chmod` e `rm` scendono nell'albero cartella per cartella, senza il limite di lunghezza dei percorsi (PATH_MAX) che ha Node. */
-function eseguiStrumento(comando: string, argomenti: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const figlio = spawn(comando, argomenti, { env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }, stdio: 'ignore' })
-    figlio.on('error', () => reject(new HttpError(500, 'non riesco a togliere la copia')))
-    figlio.on('close', code => (code === 0 ? resolve() : reject(new HttpError(500, 'non riesco a togliere la copia'))))
-  })
-}
-
 /**
  * Toglie un albero intero. Se Node non ci riesce (un albero più profondo di PATH_MAX, o cartelle chiuse o in sola lettura, come certe
- * cache) le cartelle si rendono scrivibili e si toglie con `rm`. Un collegamento si toglie, non si segue.
+ * cache) le cartelle si rendono scrivibili e si toglie con gli strumenti della piattaforma. Un collegamento si toglie, non si segue.
  */
 async function togli(dir: string): Promise<void> {
   try {
     await fs.rm(dir, { recursive: true, force: true })
   } catch (err) {
     if (!hasCode(err, 'ENAMETOOLONG') && !hasCode(err, 'EACCES') && !hasCode(err, 'EPERM') && !hasCode(err, 'ENOTEMPTY')) throw err
-    await eseguiStrumento('chmod', ['-R', 'u+rwX', '--', dir]).catch(() => undefined)
-    await eseguiStrumento('rm', ['-rf', '--', dir])
+    await piattaforma.rimuoviForzato(dir).catch(() => {
+      throw new HttpError(500, 'non riesco a togliere la copia')
+    })
   }
 }
 
@@ -294,7 +285,7 @@ function osservatore(copia: string): (relativo: string) => Promise<Visto> {
 }
 
 export interface OpzioniCopie {
-  /** Dove stanno le copie: `~/.local/share/autostrada/worktrees`. */
+  /** Dove stanno le copie: `~/.local/share/autostrada/worktrees` (su Windows `%LOCALAPPDATA%\\autostrada\\worktrees`). */
   radice: string
   /** La casa dell'utente: da lì si legge il nome per i commit. */
   home?: string
@@ -304,7 +295,7 @@ export interface OpzioniCopie {
 
 export function createCopie(opz: OpzioniCopie) {
   const radice = path.resolve(opz.radice)
-  const git = opz.git ?? 'git'
+  const git = opz.git ?? piattaforma.trovaEseguibile('git') ?? 'git'
   const home = opz.home ?? os.homedir()
   const limiti: LimitiCopie = { ...LIMITI_COPIE, ...opz.limiti }
   let controllato: Promise<void> | undefined
@@ -651,7 +642,7 @@ export function createCopie(opz: OpzioniCopie) {
 
   /** Il nome e la posta per il commit: quelli di git dell'utente (sono solo letti), o quelli di Autostrada. */
   async function identita(meta: CopiaMeta): Promise<Record<string, string>> {
-    const env = { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: home, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }
+    const env = { ...piattaforma.ambienteSistema(), HOME: home, ...(piattaforma.windows ? { USERPROFILE: home } : {}), LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }
     const leggi = async (chiave: string, ripiego: string, max: number) => {
       const esito = await eseguiGit(git, [`--git-dir=${meta.gitDir}`, 'config', '--get', chiave], { cwd: meta.repo, env, max: 1024, ms: 10_000 }).catch(() => undefined)
       return (esito?.code === 0 ? pulita(esito.out.toString('utf8'), max) : '') || ripiego

@@ -2,6 +2,7 @@
 // di opencode e di OpenClaw (solo etichette brevi e redatte), li legge il sito. Il file non cresce oltre un megabyte.
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 
+import { piattaforma } from '../server/piattaforma.ts'
 import { join } from './paths.ts'
 
 const MAX_BYTES = 1_000_000
@@ -27,7 +28,7 @@ export const fileEventi = (brain: string, fonte: Fonte) => join(brain, '.eventi'
 export function scriviEvento(brain: string, fonte: Fonte, event: Evento): void {
   const path = fileEventi(brain, fonte)
   mkdirSync(join(brain, '.eventi'), { recursive: true })
-  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o666)
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | piattaforma.flagApertura.senzaSeguire | piattaforma.flagApertura.senzaBloccare, 0o666)
   let size: number
   try {
     const info = fstatSync(fd)
@@ -45,7 +46,7 @@ export function scriviEvento(brain: string, fonte: Fonte, event: Evento): void {
 /** Tiene le ultime righe. Con un file nuovo e un rename chi sta leggendo non vede mai il file a metà. */
 function ruota(path: string): void {
   // Si legge al più la coda del file: uno diventato enorme non va caricato tutto nel processo che scrive.
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  const fd = openSync(path, constants.O_RDONLY | piattaforma.flagApertura.senzaBloccare)
   let lines: string[]
   try {
     const { size } = fstatSync(fd)

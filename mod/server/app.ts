@@ -38,6 +38,7 @@ import { AGENTE_VERIFICATORE, controlliDaPackage, creaRegistroControlli, creaVer
 import { creaCorrezioni } from './correzioni.ts'
 import { rimedioPer, vistaRimedio } from './rimedi.ts'
 import { LIMITI_REGOLE, REGOLE_PREDEFINITE, leggiRegole, provaRegole, salvaRegole } from './regole.ts'
+import { piattaforma } from './piattaforma.ts'
 import { uriSeNelRegistro } from './vault.ts'
 import { avviaEspeak, createVoce, trovaEspeak } from './voce.ts'
 import { createStorico, riepilogo } from './storico.ts'
@@ -97,11 +98,11 @@ const office = createOffice()
 /** Le richieste di permesso degli agenti, in attesa di una scelta dal sito. */
 const approvals = createApprovals({ onChange: () => notify('approvals') })
 /** Le copie isolate delle corse (vedi `copie.ts`): fuori dai progetti e dal cervello, e non sotto `~/.config/autostrada`, che per le corse è un posto privato. */
-const copie = createCopie({ radice: process.env.AUTOSTRADA_WORKTREES || path.join(DOVE.home, '.local', 'share', 'autostrada', 'worktrees'), home: DOVE.home })
+const copie = createCopie({ radice: process.env.AUTOSTRADA_WORKTREES || piattaforma.cartelle.worktrees(DOVE.home), home: DOVE.home })
 /** I modelli offerti da PizzaRouter (solo da guardare), con la chiave dei segreti; l'elenco si tiene 10 minuti. */
 const modelliPizza = createModelliPizza({
   segreti: DOVE.segreti,
-  config: process.env.AUTOSTRADA_OPENCODE_CONFIG || path.join(DOVE.home, '.config', 'opencode', 'opencode.json'),
+  config: process.env.AUTOSTRADA_OPENCODE_CONFIG || path.join(piattaforma.cartelle.configOpencode(DOVE.home), 'opencode.json'),
 })
 /** La voce del sito, detta dalle casse del computer con espeak-ng (vedi `voce.ts`). */
 const ESPEAK = trovaEspeak()
@@ -290,7 +291,7 @@ const MOD_ACTIONS: Record<string, Action> = {
 }
 
 /** Un percorso con `~` (come lo mostra la vista delle skill) diventa assoluto; il resto resta com'è. */
-const conCasa = (valore: unknown) => (typeof valore === 'string' && (valore === '~' || valore.startsWith('~/')) ? path.join(DOVE.home, valore.slice(1)) : valore)
+const conCasa = (valore: unknown) => (typeof valore === 'string' ? (piattaforma.espandiCasa(valore, DOVE.home) ?? valore) : valore)
 
 /** I `SKILL.md` che il sito può mostrare e copiare: quelli del catalogo della sessione (plugin compresi) e quelli delle cartelle della casa. */
 async function skillConosciute(): Promise<Set<string>> {
@@ -1131,7 +1132,7 @@ function listenForApprovals() {
 function followOpencodeServer() {
   const base = process.env.AUTOSTRADA_OPENCODE_URL ?? OPENCODE_URL
   if (base === '') return
-  const file = process.env.AUTOSTRADA_OPENCODE_SERVICE ?? path.join(os.homedir(), '.config', 'opencode', 'service.json')
+  const file = process.env.AUTOSTRADA_OPENCODE_SERVICE ?? path.join(piattaforma.cartelle.configOpencode(), 'service.json')
   let password: string | undefined
   try {
     const { password: value } = JSON.parse(fss.readFileSync(file, 'utf8')) as { password?: unknown }

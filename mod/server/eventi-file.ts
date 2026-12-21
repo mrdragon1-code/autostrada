@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { FONTI, type Fonte } from '../hooks/eventi.ts'
 import type { OfficeEvent } from './office.ts'
+import { piattaforma } from './piattaforma.ts'
 
 const BACKLOG_MS = 60 * 60_000
 const MAX_CHUNK = 1024 * 1024
@@ -54,7 +55,7 @@ export function followEventi(brain: string, fonte: Fonte, onEvent: (event: Offic
     busy = true
     let handle: fs.FileHandle | undefined
     try {
-      handle = await fs.open(target, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+      handle = await fs.open(target, constants.O_RDONLY | piattaforma.flagApertura.senzaBloccare | piattaforma.flagApertura.senzaSeguire)
       const info = await handle.stat()
       if (!info.isFile()) return
       const { size } = info

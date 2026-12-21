@@ -7,6 +7,7 @@ import path from 'node:path'
 
 import { redact } from '../hooks/redact.ts'
 import { readRegular } from './brain-files.ts'
+import { piattaforma } from './piattaforma.ts'
 import { find, readValue, split } from './frontmatter.ts'
 
 export const STRUMENTI = ['claude-code', 'opencode', 'openclaw'] as const
@@ -82,14 +83,11 @@ interface Trovata {
   descrizione: string
 }
 
-const dentro = (figlio: string, padre: string) => {
-  const relativo = path.relative(padre, figlio)
-  return relativo === '' || (relativo !== '..' && !relativo.startsWith(`..${path.sep}`) && !path.isAbsolute(relativo))
-}
+const dentro = (figlio: string, padre: string) => piattaforma.dentroA(padre, figlio)
 
 const conTilde = (percorso: string, casa: string) => (dentro(percorso, casa) ? path.join('~', path.relative(casa, percorso)) : percorso)
 
-const espandi = (percorso: string, casa: string) => (percorso === '~' ? casa : percorso.startsWith('~/') ? path.join(casa, percorso.slice(2)) : percorso)
+const espandi = (percorso: string, casa: string) => piattaforma.espandiCasa(percorso, casa) ?? percorso
 
 /** Le cartelle `skills.load.extraDirs` di OpenClaw, come sono scritte; la configurazione la scrive OpenClaw, qui si legge e basta. */
 async function leggiExtraDirs(config: string): Promise<{ stato: Vista['openclaw']['config']; extraDirs: string[] }> {

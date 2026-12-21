@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { collegamenti } from '../hooks/grafo.ts'
+import { piattaforma } from './piattaforma.ts'
 
 export const NOTE_FOLDERS = ['memoria', 'note', 'piani']
 /** Cartelle in cui il sito può creare e modificare note: le altre sono copie automatiche o archivio. */
@@ -73,7 +74,9 @@ export const etagOf = (text: string) => createHash('sha256').update(text).digest
  */
 export async function readRegular(full: string, max = MAX_FILE, senzaSeguire = false): Promise<{ text: string; mtimeMs: number; size: number }> {
   // `senzaSeguire`: se l'ultimo pezzo del percorso è un collegamento simbolico non si apre (per i vault, che non sono nostri).
-  const handle = await fs.open(full, constants.O_RDONLY | constants.O_NONBLOCK | (senzaSeguire ? constants.O_NOFOLLOW : 0))
+  // Dove il sistema non sa aprire senza seguire i collegamenti (Windows) lo si guarda prima.
+  if (senzaSeguire && piattaforma.flagApertura.senzaSeguire === 0 && (await fs.lstat(full)).isSymbolicLink()) throw new HttpError(409, 'è un collegamento')
+  const handle = await fs.open(full, constants.O_RDONLY | piattaforma.flagApertura.senzaBloccare | (senzaSeguire ? piattaforma.flagApertura.senzaSeguire : 0))
   try {
     const info = await handle.stat()
     if (!info.isFile()) throw new HttpError(409, 'non è un file normale')
@@ -162,8 +165,9 @@ export async function resolveInBrain(brain: string, rel: unknown, { mustExist = 
   if (rel.includes('\\') || rel.includes('\0') || rel.includes(':') || rel.startsWith('/')) throw new HttpError(400, 'percorso non valido')
   if (rel.split('/').some(part => part === '' || part === '.' || part === '..')) throw new HttpError(400, 'percorso non valido')
   if (!/\.md$/i.test(rel)) throw new HttpError(400, 'solo file Markdown')
+  if (!rel.split('/').every(piattaforma.nomeSicuro)) throw new HttpError(400, 'percorso non valido')
   const full = path.resolve(brain, ...rel.split('/'))
-  if (!full.startsWith(brain + path.sep)) throw new HttpError(400, 'percorso fuori dal cervello')
+  if (!piattaforma.dentroA(brain, full)) throw new HttpError(400, 'percorso fuori dal cervello')
   // Il file, o se non esiste ancora la cartella più vicina che esiste, seguendo i collegamenti deve restare nel cervello.
   const realBrain = await fs.realpath(brain)
   let probe = full
@@ -173,7 +177,7 @@ export async function resolveInBrain(brain: string, rel: unknown, { mustExist = 
     probe = path.dirname(probe)
     real = await fs.realpath(probe).catch(() => undefined)
   }
-  if (real === undefined || (real !== realBrain && !real.startsWith(realBrain + path.sep))) {
+  if (real === undefined || !piattaforma.dentroA(realBrain, real)) {
     throw new HttpError(400, 'percorso fuori dal cervello')
   }
   return full
@@ -373,7 +377,7 @@ async function trashNative(brain: string, claudeDir: string, project: string, fi
   if (!/^[A-Za-z0-9-]+$/.test(slug)) return
   const memoryDir = path.join(claudeDir, 'projects', slug, 'memory')
   const original = path.join(memoryDir, file)
-  if (!original.startsWith(memoryDir + path.sep)) return
+  if (!piattaforma.dentroA(memoryDir, original) || piattaforma.normalizza(original) === piattaforma.normalizza(memoryDir)) return
   if (await fs.stat(original).then(s => s.isFile(), () => false)) {
     await moveTo(original, path.join(bin, '_memoria-nativa', slug, file))
   }

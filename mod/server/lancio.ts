@@ -17,6 +17,7 @@ import path from 'node:path'
 import { MODELLI, isEffort, isModello, type AgenteClaude, type Modello } from '../hooks/agenti.ts'
 import { PIZZAROUTER_URL, SU_PIZZAROUTER } from '../hooks/pizzarouter.ts'
 import { HttpError } from './brain-files.ts'
+import { piattaforma } from './piattaforma.ts'
 
 export const ABBONAMENTO = 'abbonamento'
 export const PIZZAROUTER = 'pizzarouter'
@@ -120,8 +121,10 @@ export function leggiProvider(nome: string, dove: Dove): ProviderGenerico {
   if (info === undefined) throw sbaglio(`manca ${file}`)
   if (!info.isFile() || info.size > MAX_FILE_PROVIDER) throw sbaglio(`${file} non è un file normale o è troppo grande`)
   // Il file decide dove va la chiave: chi potesse riscriverlo se la farebbe mandare.
-  if (typeof process.getuid === 'function' && info.uid !== process.getuid()) throw sbaglio(`${file} non è tuo`)
-  if ((info.mode & 0o022) !== 0) throw sbaglio(`${file} è modificabile da altri: chmod 600`)
+  const problema = piattaforma.verificaPrivatoSync(file, info, 'scrittura')
+  if (problema === 'non-tuo') throw sbaglio(`${file} non è tuo`)
+  if (problema === 'esposto') throw sbaglio(`${file} è modificabile da altri: ${piattaforma.rimedioPrivato(file)}`)
+  if (problema === 'non-verificabile') throw sbaglio(`non riesco a controllare i permessi di ${file}`)
   let dati: unknown
   try {
     dati = JSON.parse(fss.readFileSync(file, 'utf8'))
@@ -271,10 +274,7 @@ export function percorsiPrivati(dove: Dove): string[] {
   return [...new Set([...dentro, ...extra])]
 }
 
-export const dentroA = (figlio: string, padre: string) => {
-  const relativo = path.relative(padre, figlio)
-  return relativo === '' || (relativo !== '..' && !relativo.startsWith(`..${path.sep}`) && !path.isAbsolute(relativo))
-}
+export const dentroA = (figlio: string, padre: string) => piattaforma.dentroA(padre, figlio)
 
 /**
  * La cartella di lavoro di una corsa: reale, una cartella vera, e né dentro un posto privato né un suo antenato
@@ -473,8 +473,10 @@ async function controllaChiave(file: string): Promise<string | undefined> {
   const info = await fs.lstat(file).catch(() => undefined)
   if (info === undefined) return `manca il file ${file}`
   if (!info.isFile()) return `${file} non è un file normale`
-  if (typeof process.getuid === 'function' && info.uid !== process.getuid()) return `${file} non è tuo`
-  if ((info.mode & 0o077) !== 0) return `${file} è leggibile da altri: chmod 600`
+  const problema = await piattaforma.verificaPrivato(file, info)
+  if (problema === 'non-tuo') return `${file} non è tuo`
+  if (problema === 'esposto') return `${file} è leggibile da altri: ${piattaforma.rimedioPrivato(file)}`
+  if (problema === 'non-verificabile') return `non riesco a controllare i permessi di ${file}`
   if (info.size === 0 || info.size > 4096) return `${file} è vuoto o troppo grande`
   return undefined
 }

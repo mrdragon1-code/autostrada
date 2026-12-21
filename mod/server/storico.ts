@@ -6,6 +6,8 @@ import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { piattaforma } from './piattaforma.ts'
+
 /** Oltre questa dimensione il file diventa `.1`, che sostituisce il precedente: restano le ultime migliaia di corse. */
 const MAX_BYTE = 2 * 1024 * 1024
 /** Di un file non si leggono più di questi byte (la fine): è il doppio di quanto il sito lo lascia crescere. */
@@ -157,7 +159,7 @@ function daRiga(valore: unknown): VoceStorico | undefined {
 export async function leggiRigheJson(file: string): Promise<unknown[]> {
   let handle: fs.FileHandle | undefined
   try {
-    handle = await fs.open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+    handle = await fs.open(file, constants.O_RDONLY | piattaforma.flagApertura.senzaBloccare | piattaforma.flagApertura.senzaSeguire)
     const info = await handle.stat()
     if (!info.isFile()) return []
     const lunghezza = Math.min(info.size, MAX_LETTURA)
@@ -193,7 +195,7 @@ export async function aggiungiRiga(file: string, riga: string): Promise<void> {
   const attuale = await fs.lstat(file).catch(() => undefined)
   if (attuale?.isFile() === true && attuale.size > MAX_BYTE) await fs.rename(file, `${file}.1`)
   // Senza attendere: se al posto del file c'è una pipe senza chi legge, si fallisce invece di restare fermi.
-  const handle = await fs.open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
+  const handle = await fs.open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | piattaforma.flagApertura.senzaSeguire | piattaforma.flagApertura.senzaBloccare, 0o600)
   try {
     if (!(await handle.stat()).isFile()) throw Object.assign(new Error('non è un file normale'), { code: 'ENOTFILE' })
     await handle.write(`${riga}\n`)

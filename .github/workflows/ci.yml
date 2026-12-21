@@ -28,32 +28,14 @@ jobs:
       - run: npm run typecheck:web
       - run: npm run build
       # Il Claude CLI non c'è nel runner: niente `claude plugin test`, e nessun segreto.
-      # Su Windows l'esito è informativo finché non si è visto girare su un Windows vero: parte dei test presuppone Linux
-      # (permessi 0o600, FIFO, socket Unix, script #!/bin/sh) e si salta da sola su win32, ma il resto non era mai stato eseguito.
+      # Parte dei test presuppone Linux (permessi 0o600, FIFO, socket Unix, script #!/bin/sh) e si salta da sola su win32 con il motivo.
       - name: Test
         shell: bash
-        continue-on-error: ${{ runner.os == 'Windows' }}
         run: node --test --test-timeout=90000 "test/*.test.mjs" > test-out.txt 2>&1
-      - name: Riassunto dei test falliti (1)
-        if: always()
+      - name: Test falliti
+        if: failure()
         shell: bash
         run: node scripts/riassunto-test.mjs test-out.txt 0 10
-      - name: Riassunto dei test falliti (2)
-        if: always()
-        shell: bash
-        run: node scripts/riassunto-test.mjs test-out.txt 10 10
-      - name: Riassunto dei test falliti (3)
-        if: always()
-        shell: bash
-        run: node scripts/riassunto-test.mjs test-out.txt 20 10
-      - name: Riassunto dei test falliti (4)
-        if: always()
-        shell: bash
-        run: node scripts/riassunto-test.mjs test-out.txt 30 10
-      - name: Riassunto dei test falliti (5)
-        if: always()
-        shell: bash
-        run: node scripts/riassunto-test.mjs test-out.txt 40 10
 
   opencode:
     name: opencode (bun)

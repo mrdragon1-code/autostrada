@@ -315,7 +315,7 @@ test('la cartella di lavoro è reale, non è la casa né un suo antenato né un 
     const rifiutate = [
       casa,
       path.dirname(casa),
-      '/',
+      path.parse(casa).root,
       dove.segreti,
       path.join(dove.segreti, '..'),
       path.join(casa, '.ssh'),

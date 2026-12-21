@@ -54,7 +54,7 @@ if [ "$DISINSTALLA" = 1 ]; then
   exit 0
 fi
 
-[ "$(uname -s)" = Linux ] || manca "Linux" "Questo installer è per Linux; su altri sistemi segui la sezione Installazione di README.md."
+[ "$(uname -s)" = Linux ] || manca "Linux" "Questo installer è per Linux (anche WSL2); su Windows usa install.ps1."
 
 command -v node >/dev/null || manca "node" "Serve Node 24 o più recente (https://nodejs.org)."
 MAGGIORE="$(node -p 'process.versions.node.split(".")[0]')"

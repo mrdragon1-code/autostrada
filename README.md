@@ -94,7 +94,7 @@ git clone https://github.com/mrdragon1-code/autostrada.git && cd autostrada
 ./install.sh
 ```
 
-Requisiti: Linux, Node 24+, git, Claude Code. Dettagli, opzioni e disinstallazione in [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md); come funziona tutto in [docs/FUNZIONAMENTO.md](docs/FUNZIONAMENTO.md). Il repository non contiene nessuna nota: il cervello lo crea il plugin, vuoto, sul tuo computer.
+Requisiti: Node 24+, git, Claude Code; Linux per tutto (`./install.sh`), Windows per plugin e cervello (`install.ps1`; Corse e servizio solo da WSL2). Dettagli, opzioni e disinstallazione in [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md); come funziona tutto in [docs/FUNZIONAMENTO.md](docs/FUNZIONAMENTO.md). Il repository non contiene nessuna nota: il cervello lo crea il plugin, vuoto, sul tuo computer.
 
 Senza lo script: `claude plugin marketplace add <percorso>` e `claude plugin install autostrada@autostrada`. Per provarla senza installarla: `claude --plugin-dir ./mod`.
 

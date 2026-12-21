@@ -120,7 +120,7 @@ npm run typecheck:server && npm run typecheck:web
 npm run test:e2e  # il sito nel browser (Playwright; usa mod/server/ui, quindi prima `npm run build`)
 ```
 
-La CI (`.github/workflows/ci.yml`) esegue su Linux e su Windows typecheck, build e `node --test test/` (su Windows il risultato dei test per ora è solo informativo), e su Linux `bun test opencode`; non ha il Claude CLI, quindi senza `claude plugin test`.
+La CI (`.github/workflows/ci.yml`) esegue su Linux e su Windows typecheck, build e `node --test "test/*.test.mjs"` (su Windows il risultato dei test per ora è solo informativo), e su Linux `bun test opencode`; non ha il Claude CLI, quindi senza `claude plugin test`.
 
 ## OpenClaw
 

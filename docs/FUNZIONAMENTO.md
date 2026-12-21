@@ -135,7 +135,7 @@ Se lo provi su Windows, **apri una issue** su GitHub con l'esito, anche se va tu
 
 ```
 npm ci
-npm test             # claude plugin test mod + node --test test/
+npm test             # claude plugin test mod + node --test "test/*.test.mjs"
 npm run typecheck:server && npm run typecheck:web
 npm run build        # interfaccia in mod/server/ui
 npm run test:opencode   # serve bun

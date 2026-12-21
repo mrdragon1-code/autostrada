@@ -15,7 +15,39 @@ const dopo = nome => argv[argv.indexOf(nome) + 1]
 const impostazioni = JSON.parse(dopo('--settings'))
 let prompt = ''
 for await (const parte of process.stdin) prompt += parte
-const scenario = JSON.parse(prompt)
+// Una richiesta che non è un JSON (come quelle del verificatore e del correttore, scritte dal sito) la fa rispondere da una finta verifica:
+// - «Correggi gli errori…» (il correttore): scrive `corretto.txt` nella cartella di lavoro e dice che ha corretto;
+// - altrimenti, se c'è `rapporti-finti.json` (un elenco di testi), dà il successivo a ogni richiesta (tiene il conto in `.giro`);
+// - altrimenti il rapporto che trova in `rapporto-finto.md`, o un testo qualunque.
+let scenario
+try {
+  scenario = JSON.parse(prompt)
+} catch {
+  const cartella = process.cwd()
+  const serie = path.join(cartella, 'rapporti-finti.json')
+  const file = path.join(cartella, 'rapporto-finto.md')
+  let testo = 'nessun rapporto'
+  if (/^Correggi gli errori/.test(prompt)) {
+    fs.writeFileSync(path.join(cartella, 'corretto.txt'), 'toccato dal correttore\n')
+    // Con `sabota.txt` nel progetto il correttore bara: cambia lo script del test in package.json.
+    if (fs.existsSync(path.join(cartella, 'sabota.txt'))) {
+      const pacchetto = path.join(cartella, 'package.json')
+      const dati = JSON.parse(fs.readFileSync(pacchetto, 'utf8'))
+      dati.scripts.test = 'true'
+      fs.writeFileSync(pacchetto, JSON.stringify(dati))
+    }
+    testo = 'Ho corretto.'
+  } else if (fs.existsSync(serie)) {
+    const lista = JSON.parse(fs.readFileSync(serie, 'utf8'))
+    const conto = path.join(cartella, '.giro')
+    const n = fs.existsSync(conto) ? Number(fs.readFileSync(conto, 'utf8')) : 0
+    fs.writeFileSync(conto, String(n + 1))
+    testo = lista[Math.min(n, lista.length - 1)]
+  } else if (fs.existsSync(file)) {
+    testo = fs.readFileSync(file, 'utf8')
+  }
+  scenario = { passi: [{ risultato: { result: testo, total_cost_usd: 0.01 } }] }
+}
 const emetti = evento => process.stdout.write(`${JSON.stringify(evento)}\n`)
 const dormi = ms => new Promise(resolve => setTimeout(resolve, ms))
 

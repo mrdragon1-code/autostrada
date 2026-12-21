@@ -169,19 +169,20 @@ test('biblioteca: una cartella con una chiave nel nome non la porta nell\'id del
   expect(tutti(b.scaffali).map(s => s.id).join(' ')).not.toMatch(/q7q7|api03/)
 })
 
-test('biblioteca: 2000 note, 40 argomenti con parole in comune: i gruppi coincidono con gli argomenti, sono di 5-75 note e uguali in qualunque ordine', () => {
-  const voci = vaultSintetico()
+test('biblioteca: 1000 note, 20 argomenti con parole in comune: i gruppi coincidono con gli argomenti, sono di 5-75 note e uguali in qualunque ordine', () => {
+  // Mille note e non duemila: nel lettore dei test dei plugin ogni test ha 5 secondi. Le duemila note sono provate nei test con node (`test/biblioteca-stato.test.mjs`).
+  const voci = vaultSintetico({ argomenti: 20 })
   const [b, ms] = tempo(() => costruisciBiblioteca(voci))
   // Il tempo vero si misura nei test del server (con node): qui il lettore dei test è molto più lento.
   expect(ms).toBeLessThan(6000)
   const { purezza, nmi } = misura(b, voci)
-  console.log(`biblioteca 2000 note: ${Math.round(ms)} ms, ${foglie(b.scaffali).length} scaffali, purezza ${purezza.toFixed(3)}, NMI ${nmi.toFixed(3)}`)
+  console.log(`biblioteca 1000 note: ${Math.round(ms)} ms, ${foglie(b.scaffali).length} scaffali, purezza ${purezza.toFixed(3)}, NMI ${nmi.toFixed(3)}`)
   expect(purezza).toBeGreaterThan(0.82)
   expect(nmi).toBeGreaterThan(0.78)
   // Ogni nota in un solo scaffale, e gli scaffali tra 5 e 75 note.
   const viste = foglie(b.scaffali).flatMap(s => s.note)
-  expect(viste.length).toBe(2000)
-  expect(new Set(viste).size).toBe(2000)
+  expect(viste.length).toBe(1000)
+  expect(new Set(viste).size).toBe(1000)
   for (const s of foglie(b.scaffali)) {
     expect(s.note.length).toBeGreaterThanOrEqual(MIN_SCAFFALE)
     expect(s.note.length).toBeLessThanOrEqual(75)
@@ -191,7 +192,7 @@ test('biblioteca: 2000 note, 40 argomenti con parole in comune: i gruppi coincid
   const ids = tutti(b.scaffali).map(s => s.id)
   expect(new Set(ids).size).toBe(ids.length)
   // L'ordine in cui arrivano le note non conta.
-  expect(costruisciBiblioteca(vaultSintetico({ mescolato: true }))).toEqual(b)
+  expect(costruisciBiblioteca(vaultSintetico({ argomenti: 20, mescolato: true }))).toEqual(b)
   // I nomi dicono l'argomento: le prime parole di quasi ogni scaffale sono di quello che vi domina.
   const argomento = new Map(voci.map(v => [v.id, v.argomento]))
   let giusti = 0
@@ -224,31 +225,30 @@ test('biblioteca: argomenti di dimensioni diverse (8-120 note): grandi divisi in
 })
 
 test('biblioteca: con lo stato di prima, tolte poche note quasi ogni scaffale è lo stesso e tiene lo stesso id', () => {
-  const voci = vaultSintetico()
+  // Un solo scenario e mille note, perché nel runner dei plugin ogni test ha 5 secondi; i casi a 2000 note (±0,5%, ±1%, +1%, −5%) stanno in `test/biblioteca-stato.test.mjs`.
+  const voci = vaultSintetico({ argomenti: 20 })
   const base = costruisciBiblioteca(voci)
   const prima = foglie(base.scaffali)
-  for (const ogni of [200, 100]) {
-    const dopo = foglie(costruisciBiblioteca(voci.filter((_, i) => i % ogni !== 3), base.stato).scaffali)
-    // Gli scaffali ritrovati sono quelli che condividono almeno l'80% delle note; di questi si guarda se hanno anche lo stesso id.
-    let ritrovati = 0
-    let stessoId = 0
-    for (const nuovo of dopo) {
-      const note = new Set(nuovo.note)
-      const migliore = prima
-        .map(vecchio => {
-          const comuni = vecchio.note.filter(id => note.has(id)).length
-          return { vecchio, somiglianza: comuni / (vecchio.note.length + nuovo.note.length - comuni) }
-        })
-        .sort((a, b) => b.somiglianza - a.somiglianza)[0]!
-      if (migliore.somiglianza < 0.8) continue
-      ritrovati++
-      if (migliore.vecchio.id === nuovo.id) stessoId++
-    }
-    console.log(`biblioteca: tolte ${voci.length / ogni} note: ${ritrovati} scaffali su ${dopo.length} quasi uguali, ${stessoId} con lo stesso id`)
-    // Le note già note restano dov'erano: gli scaffali sono quelli di prima e gli id non cambiano (senza lo stato, con dati rumorosi, la divisione cambia parecchio).
-    expect(ritrovati / dopo.length).toBeGreaterThan(0.95)
-    expect(stessoId).toBe(ritrovati)
+  const dopo = foglie(costruisciBiblioteca(voci.filter((_, i) => i % 100 !== 3), base.stato).scaffali)
+  // Gli scaffali ritrovati sono quelli che condividono almeno l'80% delle note; di questi si guarda se hanno anche lo stesso id.
+  let ritrovati = 0
+  let stessoId = 0
+  for (const nuovo of dopo) {
+    const note = new Set(nuovo.note)
+    const migliore = prima
+      .map(vecchio => {
+        const comuni = vecchio.note.filter(id => note.has(id)).length
+        return { vecchio, somiglianza: comuni / (vecchio.note.length + nuovo.note.length - comuni) }
+      })
+      .sort((a, b) => b.somiglianza - a.somiglianza)[0]!
+    if (migliore.somiglianza < 0.8) continue
+    ritrovati++
+    if (migliore.vecchio.id === nuovo.id) stessoId++
   }
+  console.log(`biblioteca: tolte ${voci.length / 100} note: ${ritrovati} scaffali su ${dopo.length} quasi uguali, ${stessoId} con lo stesso id`)
+  // Le note già note restano dov'erano: gli scaffali sono quelli di prima e gli id non cambiano (senza lo stato, con dati rumorosi, la divisione cambia parecchio).
+  expect(ritrovati / dopo.length).toBeGreaterThan(0.95)
+  expect(stessoId).toBe(ritrovati)
 })
 
 test('biblioteca: tanti scaffali senza legami si riuniscono in blocchi di non più di 40; due argomenti legati diventano una sezione', () => {

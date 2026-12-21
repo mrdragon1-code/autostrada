@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import type { Reading } from '../App'
 import { call, day, type Brain, type Note } from '../api'
 import { Dialog, Empty, Icon, useNotice } from '../parts/ui'
+import { Controlli } from './Controlli'
 
 const STATI = ['attivo', 'in pausa', 'idea', 'finito']
 const PRIORITA = ['alta', 'media', 'bassa']
@@ -182,6 +183,7 @@ function Detail({ brain, selected, onRead, reload }: Omit<Props, 'onSelect'>) {
             )
           })}
       {notes.length === 0 && <Empty>Ancora nessuna nota</Empty>}
+      {project && <Controlli progetto={project.name} />}
       <footer className="detail-actions">
         <button type="button" onClick={() => setCreating(true)}>
           <Icon name="plus" /> Nuova nota

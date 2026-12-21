@@ -1071,3 +1071,97 @@ test('senza registro le corse funzionano come prima', async () => {
     m.pulisci()
   }
 })
+
+test('una corsa può riaprire la copia isolata di quella di prima (solo da dentro, mai dal corpo della richiesta) e ne vede il lavoro', async () => {
+  const finite = []
+  const m = await mondo({ conCopie: true, alTermine: corsa => finite.push([corsa.id, corsa.stato, corsa.copia]) })
+  try {
+    repoGit(m.lavoro)
+    const prima = await m.avvia({ copiaIsolata: true, prompt: scenario([{ file: { 'a.txt': 'cambiato\n' } }, { risultato: {} }]) })
+    assert.equal((await finita(m.esecuzione, prima.id)).stato, 'finita')
+
+    const dump = path.join(m.radice, 'dump2.json')
+    const seconda = await m.esecuzione.avvia({ profilo: 'pizzarouter', progetto: 'uno', prompt: scenario([{ risultato: {} }], { dump }) }, { copia: prima.copia })
+    assert.equal(seconda.copia, prima.copia, 'la stessa copia, non una nuova')
+    assert.equal((await finita(m.esecuzione, seconda.id)).stato, 'finita')
+    const visto = JSON.parse(fs.readFileSync(dump, 'utf8'))
+    assert.equal(visto.cwd, path.join(m.radice, 'copie', prima.copia))
+    assert.equal(fs.readFileSync(path.join(m.radice, 'copie', prima.copia, 'a.txt'), 'utf8'), 'cambiato\n', 'il lavoro della prima corsa c’è')
+    assert.equal((await m.copie.elenco()).length, 1)
+    assert.deepEqual(finite.map(f => [f[1], f[2]]), [['finita', prima.copia], ['finita', prima.copia]])
+
+    // Dal corpo di una richiesta non si può chiedere una copia che c'è già: serve il ciclo, dentro il server.
+    assert.equal((await m.avvia({ copia: prima.copia })).copia, null, 'un campo «copia» nel corpo non fa niente')
+    await assert.rejects(m.esecuzione.avvia({ profilo: 'pizzarouter', progetto: 'uno', prompt: senzaFine, copiaIsolata: true }, { copia: prima.copia }), err => err.status === 400)
+    // Una copia che non c'è o che non è di quel progetto non si riapre.
+    for (const id of ['0000000000000000', 'x', '../x']) {
+      await assert.rejects(m.esecuzione.avvia({ profilo: 'pizzarouter', progetto: 'uno', prompt: senzaFine }, { copia: id }), err => err.status === 404, id)
+    }
+    assert.equal((await m.copie.elenco()).length, 1, 'nessuna copia nuova, nessuna scartata')
+  } finally {
+    m.pulisci()
+  }
+})
+
+test('una copia riaperta che sta ancora lavorando non si presta; se la corsa non parte la copia resta (non è sua da scartare)', async () => {
+  const m = await mondo({ conCopie: true, attesaCopiaMs: 300 })
+  try {
+    repoGit(m.lavoro)
+    const prima = await m.avvia({ copiaIsolata: true })
+    const nuova = () => m.esecuzione.avvia({ profilo: 'pizzarouter', progetto: 'uno', prompt: senzaFine }, { copia: prima.copia })
+    const t0 = Date.now()
+    await assert.rejects(nuova(), err => err.status === 409 && /sta ancora lavorando/.test(err.message))
+    assert.ok(Date.now() - t0 >= 250, 'aspetta un poco prima di rifiutare')
+    // Due richieste insieme sulla stessa copia libera: una sola la ottiene.
+    m.esecuzione.ferma(prima.id)
+    await finita(m.esecuzione, prima.id)
+    const esiti = await Promise.allSettled([nuova(), nuova()])
+    assert.deepEqual(esiti.map(e => e.status).sort(), ['fulfilled', 'rejected'])
+    assert.equal(esiti.find(e => e.status === 'rejected').reason.status, 409)
+  } finally {
+    m.pulisci()
+  }
+
+  // Se la corsa non parte per un errore della richiesta (qui un ragionamento che non esiste), una copia riaperta resta e si libera; una nuova si scarta.
+  const storta = await mondo({ conCopie: true })
+  try {
+    repoGit(storta.lavoro)
+    const copia = await storta.copie.crea({ progetto: 'uno', cartella: storta.lavoro, attivita: 'x' })
+    await assert.rejects(storta.esecuzione.avvia({ profilo: 'pizzarouter', progetto: 'uno', prompt: senzaFine, effort: 'turbo' }, { copia: copia.meta.id }), err => err.status === 400 && /effort/.test(err.message))
+    assert.deepEqual((await storta.copie.elenco()).map(c => c.id), [copia.meta.id], 'la copia riaperta resta')
+    assert.equal(storta.esecuzione.copiaInUso(copia.meta.id), false, 'e non resta prenotata')
+    await assert.rejects(storta.avvia({ copiaIsolata: true, effort: 'turbo' }), err => err.status === 400)
+    assert.deepEqual((await storta.copie.elenco()).map(c => c.id), [copia.meta.id], 'quella nuova, mai partita, non resta')
+  } finally {
+    storta.pulisci()
+  }
+
+  // Con un claude che non parte, una copia nuova si scarta e una riaperta no.
+  const guasto = await mondo({ conCopie: true, claude: '/non/esiste/claude' })
+  try {
+    repoGit(guasto.lavoro)
+    const copia = await guasto.copie.crea({ progetto: 'uno', cartella: guasto.lavoro, attivita: 'x' })
+    const corsa = await guasto.esecuzione.avvia({ profilo: 'pizzarouter', progetto: 'uno', prompt: senzaFine }, { copia: copia.meta.id })
+    assert.equal((await finita(guasto.esecuzione, corsa.id)).stato, 'fallita')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.deepEqual((await guasto.copie.elenco()).map(c => c.id), [copia.meta.id], 'la copia di prima resta')
+    const nuovaCopia = await guasto.avvia({ copiaIsolata: true })
+    assert.equal((await finita(guasto.esecuzione, nuovaCopia.id)).stato, 'fallita')
+    await aspetta(async () => (await guasto.copie.elenco()).length === 1, 4000, 'la copia nuova, mai partita, si scarta')
+  } finally {
+    guasto.pulisci()
+  }
+})
+
+test('chi aspetta la fine di una corsa la trova dopo che avvia è tornata, anche se il processo non parte', async () => {
+  const ordine = []
+  const m = await mondo({ claude: '/non/esiste/claude', alTermine: corsa => ordine.push(`fine:${corsa.stato}`) })
+  try {
+    const corsa = await m.avvia()
+    ordine.push('avviata')
+    await aspetta(() => ordine.length === 2, 3000, 'la fine')
+    assert.deepEqual(ordine, ['avviata', 'fine:fallita'], corsa.id)
+  } finally {
+    m.pulisci()
+  }
+})

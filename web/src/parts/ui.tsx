@@ -22,6 +22,7 @@ const PATHS: Record<string, string> = {
   upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
   settings: 'M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4',
   play: 'M7 4.5v15l12-7.5z',
+  wrench: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z',
   book: 'M5 5a2 2 0 0 1 2-2h12v16H7a2 2 0 0 0-2 2zM5 19V5M9 7h6',
   idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
 }
@@ -43,6 +44,17 @@ interface Notice {
 }
 const NoticeContext = createContext<(text: string, isError?: boolean) => void>(() => undefined)
 export const useNotice = () => useContext(NoticeContext)
+
+/** Un campo di un modulo: l'etichetta si vede sempre, il suggerimento sta sotto. `wide` lo allarga su tutta la riga. */
+export function Campo({ label, hint, wide = false, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <label className={wide ? 'is-wide' : undefined}>
+      <span>{label}</span>
+      {children}
+      {hint !== undefined && <small className="hint">{hint}</small>}
+    </label>
+  )
+}
 
 /** Un solo avviso alla volta, in basso: gli errori restano finché non se ne mostra un altro. */
 export function NoticeProvider({ children }: { children: ReactNode }) {
@@ -130,4 +142,27 @@ export function AppIcon({ name }: { name: string }) {
       {initials(name)}
     </span>
   )
+}
+
+/** Come `useState` per un testo, ma la scelta resta per la sessione del browser: tornando alla pagina non si riparte da zero. */
+export function useRemembered(key: string): [string, (value: string) => void] {
+  const [value, setValue] = useState(() => {
+    try {
+      return sessionStorage.getItem(key) ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const set = useCallback(
+    (next: string) => {
+      setValue(next)
+      try {
+        sessionStorage.setItem(key, next)
+      } catch {
+        // Senza archivio la scelta vale solo finché la pagina è aperta.
+      }
+    },
+    [key],
+  )
+  return [value, set]
 }

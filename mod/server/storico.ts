@@ -150,8 +150,11 @@ function daRiga(valore: unknown): VoceStorico | undefined {
   }
 }
 
-/** Le voci di un file, dalla più vecchia alla più recente. Il file si apre senza attendere e senza seguire collegamenti: deve essere un file normale. */
-async function leggiFile(file: string): Promise<VoceStorico[]> {
+/**
+ * Le righe JSON di un file di registro, dalla più vecchia alla più recente (ciò che non è JSON o è troppo lungo si salta). Il file si apre senza
+ * attendere e senza seguire collegamenti: deve essere un file normale. Serve anche ad altri registri (vedi `controlli.ts`).
+ */
+export async function leggiRigheJson(file: string): Promise<unknown[]> {
   let handle: fs.FileHandle | undefined
   try {
     handle = await fs.open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
@@ -163,22 +166,39 @@ async function leggiFile(file: string): Promise<VoceStorico[]> {
     let righe = buffer.subarray(0, bytesRead).toString('utf8').split('\n')
     // Dopo un taglio la prima riga è a metà.
     if (inizio > 0) righe = righe.slice(1)
-    const voci: VoceStorico[] = []
+    const voci: unknown[] = []
     for (const riga of righe) {
       if (riga === '' || riga.length > MAX_RIGA) continue
       try {
-        const voce = daRiga(JSON.parse(riga))
-        if (voce !== undefined) voci.push(voce)
+        voci.push(JSON.parse(riga))
       } catch {
         // Una riga storta si salta.
       }
     }
     return voci
   } catch {
-    // Il file non c'è ancora (nessuna corsa finita) o non è leggibile.
+    // Il file non c'è ancora (nessuna voce) o non è leggibile.
     return []
   } finally {
     await handle?.close().catch(() => undefined)
+  }
+}
+
+/** Le voci di un file, dalla più vecchia alla più recente. */
+const leggiFile = async (file: string): Promise<VoceStorico[]> => (await leggiRigheJson(file)).flatMap(riga => daRiga(riga) ?? [])
+
+/** Aggiunge una riga al file (che passa a `<file>.1` oltre i 2 MiB). Il file deve essere normale: un collegamento o una pipe si rifiutano. */
+export async function aggiungiRiga(file: string, riga: string): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  const attuale = await fs.lstat(file).catch(() => undefined)
+  if (attuale?.isFile() === true && attuale.size > MAX_BYTE) await fs.rename(file, `${file}.1`)
+  // Senza attendere: se al posto del file c'è una pipe senza chi legge, si fallisce invece di restare fermi.
+  const handle = await fs.open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
+  try {
+    if (!(await handle.stat()).isFile()) throw Object.assign(new Error('non è un file normale'), { code: 'ENOTFILE' })
+    await handle.write(`${riga}\n`)
+  } finally {
+    await handle.close()
   }
 }
 
@@ -225,20 +245,7 @@ export function createStorico({ file, onChange }: OpzioniStorico) {
   let coda: Promise<void> = Promise.resolve()
   let errore = ''
 
-  async function scrivi(voce: VoceStorico) {
-    const riga = `${JSON.stringify(aRiga(voce))}\n`
-    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
-    const attuale = await fs.lstat(file).catch(() => undefined)
-    if (attuale?.isFile() === true && attuale.size > MAX_BYTE) await fs.rename(file, `${file}.1`)
-    // Senza attendere: se al posto del file c'è una pipe senza chi legge, si fallisce invece di restare fermi.
-    const handle = await fs.open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
-    try {
-      if (!(await handle.stat()).isFile()) throw Object.assign(new Error('non è un file normale'), { code: 'ENOTFILE' })
-      await handle.write(riga)
-    } finally {
-      await handle.close()
-    }
-  }
+  const scrivi = (voce: VoceStorico) => aggiungiRiga(file, JSON.stringify(aRiga(voce)))
 
   return {
     /** Aggiunge una voce. Non fallisce mai: se il file non si scrive, la corsa non ne risente e il motivo si vede in `errore()`. */

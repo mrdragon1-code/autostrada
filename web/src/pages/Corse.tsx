@@ -1,9 +1,9 @@
 // Le corse di Claude Code lanciate dal sito: si sceglie l'agente, con cosa parte (piano Pro, PizzaRouter o una chiave) e in quale
 // progetto lavora. Ogni corsa ha le sue credenziali e gira in un sandbox; i permessi che chiede compaiono in Approvazioni.
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
 import { call, clock, shortModel, useLive, type Agenti, type Brain, type Corsa, type Corse as CorseData, type CopieData, type ProfiloVisto } from '../api'
-import { Empty, ModelTag, useNotice } from '../parts/ui'
+import { Campo, Empty, ModelTag, useNotice, useRemembered } from '../parts/ui'
 import { EFFORTS, MODELS } from './Agenti'
 import { CopieIsolate } from './CopieIsolate'
 import { COSTO, StoricoCorse } from './StoricoCorse'
@@ -22,43 +22,10 @@ const useNow = (active: boolean) => {
   return now
 }
 
-/** Come `useState` per un testo, ma la scelta resta per la sessione del browser: tornando alla pagina non si riparte da zero. */
-function useRemembered(key: string): [string, (value: string) => void] {
-  const [value, setValue] = useState(() => {
-    try {
-      return sessionStorage.getItem(key) ?? ''
-    } catch {
-      return ''
-    }
-  })
-  const set = useCallback(
-    (next: string) => {
-      setValue(next)
-      try {
-        sessionStorage.setItem(key, next)
-      } catch {
-        // Senza archivio la scelta vale solo finché la pagina è aperta.
-      }
-    },
-    [key],
-  )
-  return [value, set]
-}
-
 /** "42 s", "3 min 05 s". */
 function durata(ms: number) {
   const secondi = Math.max(0, Math.round(ms / 1000))
   return secondi < 60 ? `${secondi} s` : `${Math.floor(secondi / 60)} min ${String(secondi % 60).padStart(2, '0')} s`
-}
-
-function Campo({ label, hint, wide = false, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
-  return (
-    <label className={wide ? 'is-wide' : undefined}>
-      <span>{label}</span>
-      {children}
-      {hint !== undefined && <small className="hint">{hint}</small>}
-    </label>
-  )
 }
 
 export function Corse({ brain }: { brain: Brain | undefined }) {

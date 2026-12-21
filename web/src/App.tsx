@@ -1,7 +1,7 @@
 // L'ossatura: barra laterale con le sezioni, ricerca rapida (Ctrl+K) e la sezione scelta, tenuta nell'indirizzo (#ufficio).
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { call, useLive, type Brain, type Catalog, type Corse as CorseData, type History as HistoryData, type SearchHit, type Approval } from './api'
+import { call, useLive, type Brain, type Catalog, type Corse as CorseData, type Correzione, type History as HistoryData, type SearchHit, type Approval } from './api'
 import { History, type ChatRef } from './pages/History'
 import { Office } from './pages/Office'
 import { Overview } from './pages/Overview'
@@ -152,13 +152,15 @@ export function App() {
 
   const pending = useLive<{ approvals: Approval[] }>('/api/approvals', 'approvals')
   const runs = useLive<CorseData>('/api/runs', 'runs')
+  const correzioni = useLive<{ correzioni: Correzione[] }>('/api/correzioni', 'storico', 500)
+  const daLeggere = (correzioni.data?.correzioni ?? []).filter(c => c.stato === 'proposta').length
   const inCorso = (runs.data?.runs ?? []).filter(r => r.stato === 'in-corso').length
   const running = (session?.running ?? []).filter(a => a.status === 'running').length
   const counts: Partial<Record<PageId, number | undefined>> = {
     progetti: brain.data?.projects.length,
     ufficio: running > 0 ? running : undefined,
     corse: inCorso > 0 ? inCorso : undefined,
-    approvazioni: pending.data?.approvals.length ? pending.data.approvals.length : undefined,
+    approvazioni: (pending.data?.approvals.length ?? 0) + daLeggere > 0 ? (pending.data?.approvals.length ?? 0) + daLeggere : undefined,
     skill: session?.skills.length,
     mcp: session?.mcp.length,
   }

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
 
 import { parseAgente } from '../mod/hooks/agenti.ts'
-import { creaAgente, eliminaAgente, listaAgenti, salvaAgente, sceltaAgente } from '../mod/server/agenti.ts'
+import { cambiaSe, creaAgente, eliminaAgente, listaAgenti, salvaAgente, sceltaAgente } from '../mod/server/agenti.ts'
 import * as fm from '../mod/server/frontmatter.ts'
 
 const REVISORE = `---
@@ -22,7 +22,7 @@ hooks:
     - matcher: "Edit|Write|Bash"
       hooks:
         - type: command
-          command: 'python3 "/home/sasha/.claude/hooks/revisore-guard.py"'
+          command: 'python3 "/home/prova/.claude/hooks/revisore-guard.py"'
 ---
 Sei un revisore senior.
 
@@ -389,4 +389,71 @@ test('gli agenti di opencode: si sceglie solo il modello, e un file di Claude Co
   assert.deepEqual((await tabella()).build, { backend: 'entrambi' })
   await fs.writeFile(path.join(agenti, 'plan.md'), REVISORE.replace('name: revisore', 'name: plan'))
   assert.ok(!(await listaAgenti(brain, claude, dove)).opencode.some(n => n.name === 'plan'))
+})
+
+// ---------- cambiaSe: una voce sola, solo se è ancora quella vista ----------
+
+const originale = nome => fs.readFile(path.join(agenti, `${nome}.md`), 'utf8')
+
+test('cambiaSe: cambia solo la voce chiesta e solo se ha ancora il valore atteso; il resto del file resta com’era', async () => {
+  const prima = await originale('revisore')
+  const dopo = await cambiaSe(brain, claude, { name: 'revisore', campo: 'maxTurns', atteso: '30', nuovo: '45' })
+  assert.equal(dopo.maxTurns, 45)
+  assert.equal(await originale('revisore'), prima.replace('maxTurns: 30', 'maxTurns: 45'), 'cambia una riga e nient’altro (anche hooks e istruzioni restano)')
+  // Il valore non è più quello atteso: niente cambia.
+  const ora = await originale('revisore')
+  await assert.rejects(cambiaSe(brain, claude, { name: 'revisore', campo: 'maxTurns', atteso: '30', nuovo: '60' }), err => err.status === 409)
+  assert.equal(await originale('revisore'), ora)
+  // Il ragionamento.
+  assert.equal((await cambiaSe(brain, claude, { name: 'revisore', campo: 'effort', atteso: 'high', nuovo: 'medium' })).effort, 'medium')
+  assert.equal(await originale('revisore'), prima.replace('maxTurns: 30', 'maxTurns: 45').replace('effort: high', 'effort: medium'))
+})
+
+test('cambiaSe: una voce che non c’è si aggiunge e annullando sparisce, lasciando il file byte per byte com’era', async () => {
+  const prima = await originale('pianificatore')
+  assert.equal((await cambiaSe(brain, claude, { name: 'pianificatore', campo: 'maxTurns', atteso: '', nuovo: '45' })).maxTurns, 45)
+  assert.match(await originale('pianificatore'), /^maxTurns: 45$/m)
+  assert.equal((await cambiaSe(brain, claude, { name: 'pianificatore', campo: 'maxTurns', atteso: '45', nuovo: '' })).maxTurns, null)
+  assert.equal(await originale('pianificatore'), prima)
+})
+
+test('cambiaSe: la spesa sta nella tabella, senza toccare il file, e annullando torna senza spesa', async () => {
+  const prima = await originale('revisore')
+  assert.equal((await cambiaSe(brain, claude, { name: 'revisore', campo: 'maxSpesa', atteso: '', nuovo: '1.5' })).maxSpesa, 1.5)
+  assert.deepEqual((await tabella()).revisore, { backend: 'entrambi', maxSpesa: 1.5 })
+  assert.equal(await originale('revisore'), prima)
+  await assert.rejects(cambiaSe(brain, claude, { name: 'revisore', campo: 'maxSpesa', atteso: '1', nuovo: '2' }), err => err.status === 409)
+  assert.equal((await cambiaSe(brain, claude, { name: 'revisore', campo: 'maxSpesa', atteso: '1.5', nuovo: '' })).maxSpesa, null)
+  assert.deepEqual((await tabella()).revisore, { backend: 'entrambi' })
+})
+
+test('cambiaSe: solo le tre voci e valori ammessi; un agente che non c’è, o un file collegato, non si tocca', async () => {
+  const prima = await originale('revisore')
+  for (const campo of ['tools', 'disallowedTools', 'model', 'description', 'prompt', 'backend', 'profilo', 'modello', 'name', 'color', '__proto__', 'constructor', 'etag']) {
+    // Con un valore che per una voce ammessa andrebbe bene (2): è il nome della voce a non essere ammesso.
+    await assert.rejects(cambiaSe(brain, claude, { name: 'revisore', campo, atteso: '', nuovo: '2' }), err => err.status === 400, campo)
+  }
+  for (const [campo, atteso, nuovo] of [['maxTurns', '30', '0'], ['maxTurns', '30', '101'], ['maxTurns', '30', '4.5'], ['maxTurns', '30', 'x'], ['maxTurns', 'x', '40'], ['effort', 'high', 'ultra'], ['effort', 'high', 'Bash'], ['maxSpesa', '', '0'], ['maxSpesa', '', '20.01'], ['maxSpesa', '', '1.555'], ['maxSpesa', '', '1e1']]) {
+    await assert.rejects(cambiaSe(brain, claude, { name: 'revisore', campo, atteso, nuovo }), err => err.status === 400, `${campo} ${nuovo}`)
+  }
+  await assert.rejects(cambiaSe(brain, claude, { name: 'non-esiste', campo: 'maxTurns', atteso: '', nuovo: '45' }), err => err.status === 404)
+  await assert.rejects(cambiaSe(brain, claude, { name: '../revisore', campo: 'maxTurns', atteso: '30', nuovo: '45' }), err => err.status === 404, 'i nomi si cercano solo tra gli agenti che ci sono')
+  assert.equal(await originale('revisore'), prima)
+  await assert.rejects(fs.stat(path.join(brain, 'sistema', 'agenti.json')), { code: 'ENOENT' })
+
+  // Un file che è un collegamento: le voci del file no, la spesa (che sta nella tabella) sì.
+  const vero = path.join(path.dirname(agenti), 'altrove.md')
+  await fs.rename(path.join(agenti, 'revisore.md'), vero)
+  await fs.symlink(vero, path.join(agenti, 'revisore.md'))
+  await assert.rejects(cambiaSe(brain, claude, { name: 'revisore', campo: 'maxTurns', atteso: '30', nuovo: '45' }), err => err.status === 409)
+  assert.equal(await fs.readFile(vero, 'utf8'), prima)
+  assert.equal((await cambiaSe(brain, claude, { name: 'revisore', campo: 'maxSpesa', atteso: '', nuovo: '2' })).maxSpesa, 2)
+  assert.equal(await fs.readFile(vero, 'utf8'), prima)
+})
+
+test('cambiaSe: richieste insieme sulla stessa voce non si calpestano, la prima vince e le altre trovano un valore diverso', async () => {
+  const esiti = await Promise.allSettled(Array.from({ length: 6 }, () => cambiaSe(brain, claude, { name: 'revisore', campo: 'maxTurns', atteso: '30', nuovo: '45' })))
+  assert.deepEqual(esiti.map(e => e.status), ['fulfilled', ...Array(5).fill('rejected')])
+  assert.ok(esiti.slice(1).every(e => e.reason.status === 409))
+  assert.equal((await uno('revisore')).maxTurns, 45)
 })

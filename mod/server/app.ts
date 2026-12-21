@@ -13,10 +13,10 @@ import readline from 'node:readline'
 type Json = Record<string, unknown>
 type Reply = http.ServerResponse
 
-import { creaAgente, eliminaAgente, listaAgenti, salvaAgente } from './agenti.ts'
+import { cambiaSe, creaAgente, eliminaAgente, listaAgenti, salvaAgente } from './agenti.ts'
 import { createApprovals } from './approvazioni.ts'
 import { createCopie, type CopiaMeta } from './copie.ts'
-import { createEsecuzione, inUso, liberaSocket, prenotaSocket, trovaClaude } from './esecuzione.ts'
+import { createEsecuzione, inUso, liberaSocket, prenotaSocket, trovaClaude, type Corsa } from './esecuzione.ts'
 import { followEventi } from './eventi-file.ts'
 import { listHistory, readHistory } from './history.ts'
 import { createIdea, listIdeas, updateIdea } from './idee.ts'
@@ -31,6 +31,11 @@ import { copiaSkill, creaSkill, eliminaSkill, leggiOriginale, leggiSkill, salvaS
 import { vistaSkill } from './skills-vista.ts'
 import { createModelliPizza } from './pizzarouter-modelli.ts'
 import { proposteAgenti } from './proposte.ts'
+import { AGENTE_CORRETTORE, LIMITI_CICLO, creaAttese, creaCicli, creaRegistroCicli } from './ciclo.ts'
+import { AGENTE_VERIFICATORE, controlliDaPackage, creaRegistroControlli, creaVerifiche, type Controllo, type EsitoControllo } from './controlli.ts'
+import { creaCorrezioni } from './correzioni.ts'
+import { rimedioPer, vistaRimedio } from './rimedi.ts'
+import { LIMITI_REGOLE, REGOLE_PREDEFINITE, leggiRegole, provaRegole, salvaRegole } from './regole.ts'
 import { uriSeNelRegistro } from './vault.ts'
 import { avviaEspeak, createVoce, trovaEspeak } from './voce.ts'
 import { createStorico, riepilogo } from './storico.ts'
@@ -101,6 +106,10 @@ const ESPEAK = trovaEspeak()
 const voce = createVoce(ESPEAK === undefined ? undefined : avviaEspeak(ESPEAK))
 /** Il registro delle corse finite (vedi `storico.ts`): costi e consumi restano anche dopo che il sito si spegne. */
 const storico = createStorico({ file: path.join(BRAIN, '.storico', 'corse.jsonl'), onChange: () => notifyLater('storico') })
+/** Le correzioni proposte dalle corse, che restano finché le leggi (vedi `correzioni.ts`); la pagina Approvazioni le mostra accanto ai permessi. */
+const correzioni = creaCorrezioni({ file: path.join(BRAIN, '.storico', 'correzioni.json') })
+/** Le schede degli agenti con file, per nome: servono a dire cosa cambierebbe una correzione. */
+const schedeAgenti = async () => new Map((await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.map(a => [a.name, a]))
 /** Le corse di Claude Code lanciate dal sito: partono solo se il socket delle approvazioni è aperto (solo standalone). */
 const esecuzione = createEsecuzione({
   claude: trovaClaude(process.env, os.homedir()),
@@ -116,10 +125,52 @@ const esecuzione = createEsecuzione({
     if (office.apply(event)) officeChanged()
   },
   onChange: runsChanged,
+  // Una verifica che finisce lascia i suoi esiti nel registro dei controlli; il ciclo di correzione aspetta la fine delle sue corse.
+  alTermine: corsa => {
+    void verifiche.finita(corsa).then(esiti => verificheFinite.risolvi(corsa.id, { corsa, esiti }))
+    corseFinite.risolvi(corsa.id, corsa)
+  },
 })
+const corseFinite = creaAttese<Corsa>()
+const verificheFinite = creaAttese<{ corsa: Corsa; esiti: EsitoControllo[] }>()
+const registroControlli = creaRegistroControlli({ file: path.join(BRAIN, '.storico', 'errori.jsonl'), onChange: () => notifyLater('storico') })
+/** I controlli che un progetto sa fare: quelli del `package.json` nella sua cartella di lavoro (un collegamento o un file illeggibile non ne dà). */
+const controlliDi = async (progetto: string): Promise<Controllo[]> =>
+  controlliDaPackage(await readRegular(path.join(await esecuzione.cartellaProgetto(progetto), 'package.json'), 64 * 1024, true).then(r => r.text, () => ''))
+const verifiche = creaVerifiche({ avvia: (body, interne) => esecuzione.avvia(body, interne), registro: registroControlli, controlli: controlliDi })
+const registroCicli = creaRegistroCicli({ file: path.join(BRAIN, '.storico', 'cicli.jsonl'), onChange: () => notifyLater('storico') })
+/** Il ciclo di correzione: il correttore e il verificatore lavorano a turno nella stessa copia isolata (la prima corsa la crea, le altre la riaprono). */
+const cicli = creaCicli({
+  esiti: () => registroControlli.leggi(),
+  controlliProgetto: controlliDi,
+  controlliCopia: async (progetto, copia) => {
+    const { cwd } = await copie.apri(copia, progetto)
+    return controlliDaPackage(await readRegular(path.join(cwd, 'package.json'), 64 * 1024, true).then(r => r.text, () => ''))
+  },
+  verificaInCorso: progetto => verifiche.inCorso(progetto) !== null,
+  avviaCorrezione: async ({ progetto, profilo, prompt, copia, maxSpesa, maxTurni }) => {
+    const corpo = { profilo, progetto, agente: AGENTE_CORRETTORE.name, prompt, maxTurni, maxSpesa }
+    const corsa = copia === undefined ? await esecuzione.avvia({ ...corpo, copiaIsolata: true }) : await esecuzione.avvia(corpo, { copia })
+    return { id: corsa.id, copia: corsa.copia }
+  },
+  avviaVerifica: ({ progetto, controlli, profilo, copia, maxSpesa }) => verifiche.avvia(progetto, controlli, { profilo, copia, maxSpesa }),
+  attendiCorsa: id => corseFinite.attendi(id),
+  attendiVerifica: id => verificheFinite.attendi(id),
+  ferma: id => esecuzione.ferma(id),
+  registro: registroCicli,
+  onChange: () => notifyLater('storico'),
+})
+/** Crea un agente del sito solo se manca: uno che c'è già (anche cambiato da te) non si tocca. Dice se l'ha creato. */
+const creaSeManca = async (definizione: Record<string, unknown> & { name: string }): Promise<boolean> => {
+  if ((await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.some(a => a.name === definizione.name)) return false
+  await creaAgente(BRAIN, CLAUDE_DIR, { ...definizione })
+  return true
+}
 /** Vuoto se le corse si possono avviare; altrimenti il perché. */
 let motivoCorse = STANDALONE ? '' : 'le corse partono solo dal sito avviato da solo (autostrada-sito)'
 const ID = /^[A-Za-z0-9_-]{6,40}$/
+/** Una corsa ci lavora, o ci lavora un ciclo di correzione (anche negli intervalli tra una corsa e l'altra). */
+const copiaOccupata = (id: string) => esecuzione.copiaInUso(id) || cicli.usaCopia(id)
 /** Di una copia isolata il sito mostra cosa serve a riconoscerla, non dove tiene i suoi file. */
 const vistaCopia = (m: CopiaMeta) => ({
   id: m.id,
@@ -130,7 +181,7 @@ const vistaCopia = (m: CopiaMeta) => ({
   ramo: m.ramo,
   creata: m.creata,
   completa: m.completa,
-  inCorso: esecuzione.copiaInUso(m.id),
+  inCorso: copiaOccupata(m.id),
 })
 /**
  * Il catalogo come lo manda la mod: tutte le skill, gli MCP collegati, i subagent e gli agenti della sessione,
@@ -425,7 +476,113 @@ async function api(req: http.IncomingMessage, res: Reply, url: URL) {
     case 'GET /api/pizzarouter/modelli':
       return reply(res, 200, await modelliPizza(url.searchParams.get('aggiorna') === '1'))
     case 'GET /api/proposte':
-      return reply(res, 200, { proposte: proposteAgenti(await storico.leggi(), Date.now()) })
+      return reply(res, 200, { proposte: proposteAgenti(await storico.leggi(), Date.now(), (await leggiRegole(BRAIN)).regole) })
+    case 'GET /api/correzioni': {
+      // Le correzioni derivano dallo storico e dalle regole: prima si mettono in coda quelle nuove, poi si dà l'elenco.
+      const ora = Date.now()
+      const proposte = proposteAgenti(await storico.leggi(), ora, (await leggiRegole(BRAIN)).regole)
+      // A ognuna si aggiunge cosa cambierebbe nella scheda dell'agente adesso (o se la modifica fatta si può annullare).
+      const schede = await schedeAgenti()
+      const voci = (await correzioni.sincronizza(proposte, ora)).map(v => ({ ...v, ...vistaRimedio(v, schede.get(v.agente)) }))
+      return reply(res, 200, { correzioni: voci })
+    }
+    case 'POST /api/correzioni': {
+      const { id, azione, testo, campo, da, a } = await readJson(req)
+      const ora = Date.now()
+      let correzione
+      if (azione === 'modifica') correzione = await correzioni.modifica(id, testo, ora)
+      else if (azione === 'scarta') correzione = await correzioni.scarta(id, ora)
+      else if (azione === 'ripristina') correzione = await correzioni.ripristina(id, ora)
+      else if (azione === 'applica') {
+        // Il valore nuovo non arriva dal browser: si ricalcola qui dalla scheda di adesso, e deve essere quello che hai visto.
+        correzione = await correzioni.applica(
+          id,
+          ora,
+          async v => {
+            const scheda = (await schedeAgenti()).get(v.agente)
+            if (scheda === undefined) throw new HttpError(404, 'agente non trovato: forse è stato cancellato')
+            const rimedio = rimedioPer(v.tipo, scheda)
+            if (rimedio === null || rimedio.campo !== campo || rimedio.da !== da || rimedio.a !== a) {
+              throw new HttpError(409, 'la scheda dell’agente è cambiata dopo che hai visto la proposta: ricarica la pagina')
+            }
+            await cambiaSe(BRAIN, CLAUDE_DIR, { name: v.agente, campo: rimedio.campo, atteso: rimedio.da, nuovo: rimedio.a })
+            return rimedio
+          },
+          (v, r) => cambiaSe(BRAIN, CLAUDE_DIR, { name: v.agente, campo: r.campo, atteso: r.a, nuovo: r.da }),
+        )
+      } else if (azione === 'annulla') {
+        correzione = await correzioni.annulla(
+          id,
+          ora,
+          ({ agente, applicata }) => cambiaSe(BRAIN, CLAUDE_DIR, { name: agente, campo: applicata.campo, atteso: applicata.a, nuovo: applicata.da }),
+          ({ agente, applicata }) => cambiaSe(BRAIN, CLAUDE_DIR, { name: agente, campo: applicata.campo, atteso: applicata.da, nuovo: applicata.a }),
+        )
+      } else if (azione === 'rimuovi') {
+        correzione = await correzioni.rimuovi(id, async v => vistaRimedio(v, (await schedeAgenti()).get(v.agente)).annullabile)
+      } else throw new HttpError(400, 'azione non valida: modifica, scarta, ripristina, applica, annulla o rimuovi')
+      notify('storico')
+      return reply(res, 200, { correzione })
+    }
+    case 'GET /api/controlli': {
+      const progetto = url.searchParams.get('progetto') ?? ''
+      let controlli: Controllo[] = []
+      let motivo = ''
+      try {
+        controlli = await controlliDi(progetto)
+      } catch (err) {
+        if (!(err instanceof HttpError)) throw err
+        motivo = err.message
+      }
+      const agente = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.some(a => a.name === AGENTE_VERIFICATORE.name)
+      const esiti = (await registroControlli.leggi()).filter(e => e.progetto === progetto).slice(0, 40)
+      return reply(res, 200, { progetto, controlli, motivo, agente, inCorso: verifiche.inCorso(progetto), esiti, errore: registroControlli.errore() })
+    }
+    case 'POST /api/controlli/agente':
+      // Il verificatore si crea solo quando lo chiedi; se c'è già (anche cambiato da te) non si tocca.
+      return reply(res, 200, { creato: await creaSeManca(AGENTE_VERIFICATORE) })
+    case 'POST /api/controlli/verifica': {
+      const { progetto, controlli, profilo, copiaIsolata } = await readJson(req)
+      if (!(await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.some(a => a.name === AGENTE_VERIFICATORE.name)) throw new HttpError(409, 'manca l’agente verificatore: crealo prima')
+      return reply(res, 200, { run: await verifiche.avvia(progetto, controlli, { profilo, copiaIsolata }) })
+    }
+    case 'GET /api/cicli': {
+      const progetto = url.searchParams.get('progetto') ?? ''
+      const nomi = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.map(a => a.name)
+      const storia = (await registroCicli.leggi()).filter(c => c.progetto === progetto).slice(0, 10)
+      return reply(res, 200, {
+        progetto,
+        correttore: nomi.includes(AGENTE_CORRETTORE.name),
+        verificatore: nomi.includes(AGENTE_VERIFICATORE.name),
+        limiti: LIMITI_CICLO,
+        inCorso: cicli.inCorso(),
+        storia,
+        errore: registroCicli.errore(),
+      })
+    }
+    case 'POST /api/cicli/agente':
+      return reply(res, 200, { creato: await creaSeManca(AGENTE_CORRETTORE) })
+    case 'POST /api/cicli': {
+      const { progetto, profilo, controlli, maxTentativi, maxSpesa } = await readJson(req)
+      const nomi = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.map(a => a.name)
+      if (!nomi.includes(AGENTE_CORRETTORE.name) || !nomi.includes(AGENTE_VERIFICATORE.name)) throw new HttpError(409, 'servono gli agenti correttore e verificatore: creali prima')
+      return reply(res, 200, { ciclo: await cicli.avvia({ progetto, profilo, controlli, maxTentativi, maxSpesa }) })
+    }
+    case 'POST /api/cicli/ferma':
+      return reply(res, 200, { ciclo: cicli.ferma() })
+    case 'GET /api/regole':
+      return reply(res, 200, { ...(await leggiRegole(BRAIN)), predefinite: REGOLE_PREDEFINITE, limiti: LIMITI_REGOLE })
+    case 'POST /api/regole': {
+      const { regole, etag } = await readJson(req)
+      const salvate = await inSerie(() => salvaRegole(BRAIN, regole, etag))
+      notify('storico')
+      return reply(res, 200, salvate)
+    }
+    case 'POST /api/regole/anteprima': {
+      // Le proposte che uscirebbero con questa bozza, senza salvare niente.
+      const esito = provaRegole((await readJson(req)).regole)
+      if ('errore' in esito) throw new HttpError(400, esito.errore)
+      return reply(res, 200, { proposte: proposteAgenti(await storico.leggi(), Date.now(), esito.regole) })
+    }
     case 'GET /api/storico': {
       const voci = await storico.leggi()
       return reply(res, 200, { voci: voci.slice(0, MAX_VOCI_STORICO), riepilogo: riepilogo(voci, Date.now()), errore: storico.errore() })
@@ -441,7 +598,7 @@ async function api(req: http.IncomingMessage, res: Reply, url: URL) {
       // Solo il sito che lancia le corse sa quali copie sono in uso: da un altro si rischierebbe di toglierne una mentre ci si lavora.
       if (!STANDALONE) throw new HttpError(503, 'tenere o scartare una copia si fa dal sito avviato da solo (autostrada-sito)')
       const { id } = await readJson(req)
-      if (typeof id === 'string' && esecuzione.copiaInUso(id)) throw new HttpError(409, 'una corsa sta ancora lavorando su questa copia, o se ne sta creando una: aspetta che finisca, o fermala')
+      if (typeof id === 'string' && copiaOccupata(id)) throw new HttpError(409, 'una corsa o un ciclo di correzione sta ancora lavorando su questa copia, o se ne sta creando una: aspetta che finisca, o fermalo')
       const esito = route === 'POST /api/copie/tieni' ? await copie.tieni(id) : (await copie.scarta(id), { ok: true })
       runsChanged()
       return reply(res, 200, esito)

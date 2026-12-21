@@ -11,6 +11,7 @@ import { isModelloPizza } from '../hooks/pizzarouter.ts'
 import { HttpError, moveTo, stamp, toPosix } from './brain-files.ts'
 import * as fm from './frontmatter.ts'
 import { LIMITI, isProfilo, profiliNoti, type Dove } from './lancio.ts'
+import { CAMPI_RIMEDIO, valoreDi, valoreValido, type CampoRimedio } from './rimedi.ts'
 
 export const BACKENDS = ['piano-claude', 'pizzarouter', 'entrambi'] as const
 export type Backend = (typeof BACKENDS)[number]
@@ -455,33 +456,50 @@ function verifica(prima: fm.Parts, testoNuovo: string, modifiche: Partial<Record
  * se la definizione cambia serve `etag`, quello letto con l'elenco.
  */
 export function salvaAgente(brain: string, claudeDir: string, input: Record<string, unknown>): Promise<AgenteVista | NativoVista> {
+  return inSerie(() => salva(brain, claudeDir, input))
+}
+
+/** Cambia una voce sola (`maxTurns`, `maxSpesa` o `effort`) se ha ancora il valore che si era visto: il controllo e la scrittura stanno nello stesso turno della coda. */
+export function cambiaSe(brain: string, claudeDir: string, richiesta: { name: string; campo: CampoRimedio; atteso: string; nuovo: string }): Promise<AgenteVista> {
+  const { name, campo, atteso, nuovo } = richiesta
   return inSerie(async () => {
-    const name = nomeDi(input)
-    // Con `etag` arriva la scheda di un file: se il file non c'è più deve dirlo, non salvare solo il modello del nativo.
-    if (input.etag === undefined && NATIVI_OPENCODE.some(n => n === name) && !(await leggiCartella(claudeDir)).some(t => t.name === name)) return salvaNativo(brain, name, input)
+    // Qui passano solo queste tre voci e valori che la scheda può avere, da chiunque venga la richiesta.
+    if (!(CAMPI_RIMEDIO as readonly string[]).includes(campo) || !valoreValido(campo, atteso) || !valoreValido(campo, nuovo)) throw new HttpError(400, 'modifica non ammessa')
     const trovato = await trova(claudeDir, name)
-    const modifiche = cambiamenti(input, leggiCampi(trovato))
-    const prima = rigaDi(await leggiTabella(brain), name)
-    const riga = cambiaRiga(input, prima)
-    const cambiaFile = Object.keys(modifiche).length > 0
-    if (cambiaFile) {
-      if (!trovato.regolare) throw new HttpError(409, 'il file è un collegamento: modificalo dove si trova')
-      if (input.etag === undefined) throw new HttpError(400, 'manca etag: riapri la scheda')
-      if (input.etag !== etagDi(trovato.text)) throw cambiato()
-    }
-    // La tabella deve essere leggibile prima di toccare il file: niente salvataggi a metà.
-    const tabella = riga === undefined ? undefined : await leggiTabella(brain, true)
-    let aggiornato = trovato
-    if (cambiaFile) {
-      const parts = applica(trovato.parts, modifiche)
-      const nuovo = fm.compose(parts)
-      verifica(trovato.parts, nuovo, modifiche)
-      await scriviAtomico(trovato.full, nuovo, trovato.mode)
-      aggiornato = { ...trovato, text: nuovo, parts }
-    }
-    if (riga !== undefined && tabella !== undefined) await scriviTabella(brain, { ...tabella, [name]: riga })
-    return vista(aggiornato, riga ?? prima)
+    const prima = vista(trovato, rigaDi(await leggiTabella(brain), name))
+    if (valoreDi(prima, campo) !== atteso) throw new HttpError(409, 'la scheda è cambiata dopo che hai visto la proposta: ricarica la pagina')
+    // La spesa sta nella tabella e non ha etag; le voci del file si salvano solo se il file è ancora quello appena letto.
+    const input = campo === 'maxSpesa' ? { name, maxSpesa: nuovo === '' ? null : Number(nuovo) } : { name, [campo]: nuovo, etag: prima.etag }
+    return (await salva(brain, claudeDir, input)) as AgenteVista
   })
+}
+
+async function salva(brain: string, claudeDir: string, input: Record<string, unknown>): Promise<AgenteVista | NativoVista> {
+  const name = nomeDi(input)
+  // Con `etag` arriva la scheda di un file: se il file non c'è più deve dirlo, non salvare solo il modello del nativo.
+  if (input.etag === undefined && NATIVI_OPENCODE.some(n => n === name) && !(await leggiCartella(claudeDir)).some(t => t.name === name)) return salvaNativo(brain, name, input)
+  const trovato = await trova(claudeDir, name)
+  const modifiche = cambiamenti(input, leggiCampi(trovato))
+  const prima = rigaDi(await leggiTabella(brain), name)
+  const riga = cambiaRiga(input, prima)
+  const cambiaFile = Object.keys(modifiche).length > 0
+  if (cambiaFile) {
+    if (!trovato.regolare) throw new HttpError(409, 'il file è un collegamento: modificalo dove si trova')
+    if (input.etag === undefined) throw new HttpError(400, 'manca etag: riapri la scheda')
+    if (input.etag !== etagDi(trovato.text)) throw cambiato()
+  }
+  // La tabella deve essere leggibile prima di toccare il file: niente salvataggi a metà.
+  const tabella = riga === undefined ? undefined : await leggiTabella(brain, true)
+  let aggiornato = trovato
+  if (cambiaFile) {
+    const parts = applica(trovato.parts, modifiche)
+    const nuovo = fm.compose(parts)
+    verifica(trovato.parts, nuovo, modifiche)
+    await scriviAtomico(trovato.full, nuovo, trovato.mode)
+    aggiornato = { ...trovato, text: nuovo, parts }
+  }
+  if (riga !== undefined && tabella !== undefined) await scriviTabella(brain, { ...tabella, [name]: riga })
+  return vista(aggiornato, riga ?? prima)
 }
 
 /** Crea un agente nuovo in `<claude>/agents/<nome>.md`. Servono `name`, `description` e `prompt`; il resto è facoltativo. */

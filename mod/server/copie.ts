@@ -482,6 +482,27 @@ export function createCopie(opz: OpzioniCopie) {
     riuscito(await sulPrivato(meta, ['checkout-index', '-a', '-u']), 'non riesco a copiare il progetto', 409)
   }
 
+  /** Dove sta la copia e la cartella del progetto al suo interno, a partire dalla radice reale. */
+  const percorsiCopia = (vera: string, meta: CopiaMeta) => {
+    const propria = path.join(vera, meta.id)
+    return { propria, cwd: meta.prefisso === '' ? propria : path.join(propria, ...meta.prefisso.split('/')) }
+  }
+
+  /**
+   * Una copia che c'è già, per un'altra corsa dello stesso progetto (il ciclo di correzione la riusa tra un tentativo e l'altro, così il controllo
+   * vede il lavoro del correttore). Deve essere completa e del progetto: di un altro non si presta.
+   */
+  async function apri(id: unknown, progetto: string): Promise<{ meta: CopiaMeta; cwd: string; radice: string; cartellaCopia: string }> {
+    const meta = await carica(id)
+    if (meta.progetto !== progetto.slice(0, 100)) throw new HttpError(409, 'la copia è di un altro progetto')
+    const vera = await fs.realpath(radice).catch(() => {
+      throw new HttpError(404, 'la copia non c’è più')
+    })
+    const { propria, cwd } = percorsiCopia(vera, meta)
+    if (!(await fs.stat(cwd).catch(() => undefined))?.isDirectory()) throw new HttpError(404, 'la copia non c’è più')
+    return { meta, cwd, radice: vera, cartellaCopia: propria }
+  }
+
   /** `radice` e `cartellaCopia` sono percorsi reali (senza collegamenti): servono a dire al sandbox quali altre copie nascondere. */
   async function crea({ progetto, cartella, attivita }: { progetto: string; cartella: string; attivita: string }): Promise<{ meta: CopiaMeta; cwd: string; radice: string; cartellaCopia: string }> {
     await fs.mkdir(radice, { recursive: true, mode: 0o700 })
@@ -506,8 +527,7 @@ export function createCopie(opz: OpzioniCopie) {
       await fs.mkdir(cartellaCopia(id), { mode: 0o700 })
       await preparaGit(meta)
       await materializza(meta)
-      const propria = path.join(vera, id)
-      const cwd = meta.prefisso === '' ? propria : path.join(propria, ...meta.prefisso.split('/'))
+      const { propria, cwd } = percorsiCopia(vera, meta)
       if (!(await fs.stat(cwd).catch(() => undefined))?.isDirectory()) throw new HttpError(409, 'la cartella del progetto non ha file nell’ultimo commit: la copia isolata parte da lì')
       // La scheda diventa «completa» solo ora; se nel frattempo la copia è stata scartata non la si rimette al mondo.
       await inSerie(id, async () => {
@@ -704,7 +724,7 @@ export function createCopie(opz: OpzioniCopie) {
     return metas.filter((m): m is CopiaMeta => m !== undefined).sort((a, b) => b.creata - a.creata)
   }
 
-  return { crea, elenco, modifiche, patch, tieni, scarta }
+  return { crea, apri, elenco, modifiche, patch, tieni, scarta }
 }
 
 export type Copie = ReturnType<typeof createCopie>

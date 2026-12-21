@@ -132,6 +132,120 @@ export interface Proposta {
   testo: string
   corse: number
 }
+/** Le soglie con cui il sito propone di migliorare un agente (vedi `mod/server/regole.ts`). */
+export interface Regole {
+  finestraGiorni: number
+  ultime: number
+  minCorse: number
+  minRipetizioni: number
+  quotaProblemi: number
+  moltiplicatoreCosto: number
+}
+export interface RegoleData {
+  regole: Regole
+  etag: string
+  personalizzate: boolean
+  avviso?: string
+  predefinite: Regole
+  limiti: Record<keyof Regole, { min: number; max: number; intero: boolean }>
+}
+/** Una correzione proposta, in coda nella pagina Approvazioni (vedi `mod/server/correzioni.ts`). */
+export interface Correzione {
+  id: string
+  agente: string
+  tipo: Proposta['tipo']
+  testo: string
+  corse: number
+  modificata: boolean
+  stato: 'proposta' | 'scartata' | 'applicata'
+  creata: number
+  aggiornata: number
+  /** Cosa è stato cambiato nella scheda (solo se applicata). */
+  applicata?: Rimedio & { quando: number }
+  /** Cosa cambierebbe nella scheda adesso, se la proposta si può applicare in automatico. */
+  rimedio?: Rimedio | null
+  /** La modifica fatta si può ancora annullare: la scheda ha ancora il valore scritto. */
+  annullabile?: boolean
+}
+/** Una modifica a una voce della scheda: `da` e `a` come sono scritti nella scheda, vuoto se la voce non c'è. */
+export interface Rimedio {
+  campo: 'maxTurns' | 'maxSpesa' | 'effort'
+  da: string
+  a: string
+}
+/** Un controllo che il progetto sa fare (dal suo package.json): il comando esatto e lo script che fa partire. */
+export interface ControlloVisto {
+  nome: 'test' | 'typecheck' | 'lint'
+  comando: string
+  script: string
+}
+/** L'esito di un controllo, dichiarato dall'agente verificatore (vedi `mod/server/controlli.ts`). */
+export interface EsitoVisto {
+  id: string
+  quando: number
+  controllo: ControlloVisto['nome']
+  esito: 'ok' | 'errori' | 'non-eseguito' | 'non-verificato'
+  errori: number
+  righe: string[]
+  corsa: string
+  copia: boolean
+  /** Veniva dal ciclo di correzione (la copia dove lavora il correttore): non è lo stato del progetto. */
+  ciclo: boolean
+}
+export interface ControlliData {
+  progetto: string
+  controlli: ControlloVisto[]
+  /** Perché non si vedono controlli (il progetto non ha una cartella di lavoro); vuoto se va tutto bene. */
+  motivo: string
+  /** C'è l'agente verificatore. */
+  agente: boolean
+  /** La corsa della verifica in corso, se c'è. */
+  inCorso: string | null
+  esiti: EsitoVisto[]
+  errore: string
+}
+export interface RestoVisto {
+  controllo: ControlloVisto['nome']
+  esito: EsitoVisto['esito']
+  errori: number
+  righe: string[]
+}
+export interface TentativoVisto {
+  n: number
+  errori: number
+  nonOk: number
+  costo: number
+  /** La verifica di questo tentativo c'è stata: altrimenti non si sa com'è andata. */
+  ricontrollato: boolean
+}
+/** Un ciclo di correzione, in corso o finito (vedi `mod/server/ciclo.ts`). */
+export interface CicloVisto {
+  id: string
+  progetto: string
+  profilo: string
+  controlli: ControlloVisto['nome'][]
+  maxTentativi: number
+  maxSpesa: number
+  stato: 'in-corso' | 'risolto' | 'non-risolto' | 'interrotto'
+  motivo: string
+  /** La copia isolata dove ha lavorato il correttore. */
+  copia: string
+  inizio: number
+  fine: number | null
+  speso: number
+  tentativi: TentativoVisto[]
+  restano: RestoVisto[]
+  attivita: string
+}
+export interface CicliData {
+  progetto: string
+  correttore: boolean
+  verificatore: boolean
+  limiti: { tentativi: { predefinito: number; min: number; max: number }; spesa: { predefinito: number; min: number; max: number } }
+  inCorso: CicloVisto | null
+  storia: CicloVisto[]
+  errore: string
+}
 export type LintKind = 'orfana' | 'collegamento-rotto' | 'senza-descrizione' | 'vecchia' | 'doppione' | 'collegamento-mancante'
 export interface LintIssue {
   kind: LintKind

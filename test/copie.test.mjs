@@ -716,3 +716,31 @@ test('una scheda di prima del campo «completa» si vede nell elenco come non pr
   await copie.scarta(meta.id)
   assert.deepEqual(await fs.readdir(radice), [])
 })
+
+test('apri: una copia che c’è già, solo se completa e dello stesso progetto; la stessa cartella di lavoro di prima, senza toccare niente', async () => {
+  const a = await nuova()
+  const aperta = await copie.apri(a.meta.id, 'uno')
+  assert.deepEqual([aperta.meta.id, aperta.cwd, aperta.radice, aperta.cartellaCopia], [a.meta.id, a.cwd, a.radice, a.cartellaCopia])
+  assert.equal(await fs.readFile(path.join(aperta.cwd, 'a.txt'), 'utf8'), 'uno\ndue\n')
+  // Con una sottocartella del repo la cartella di lavoro è quella, come alla creazione.
+  await scrivi(repo, 'lavoro/x.txt', 'x\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'sottocartella')
+  const dentro = await nuova({}, path.join(repo, 'lavoro'))
+  assert.equal((await copie.apri(dentro.meta.id, 'uno')).cwd, dentro.cwd)
+  // Di un altro progetto no, e una copia che non c'è (o un id strano) no.
+  await rifiuta(copie.apri(a.meta.id, 'due'), 409, /altro progetto/)
+  for (const id of ['0000000000000000', 'x', '', '../x', undefined, null, 7, {}]) await rifiuta(copie.apri(id, 'uno'), 404, /non trovata/)
+  // Dopo lo scarto non si riapre più.
+  await copie.scarta(a.meta.id)
+  await rifiuta(copie.apri(a.meta.id, 'uno'), 404, /non trovata/)
+  // Una copia di cui la scheda c'è ma la cartella no non si apre.
+  const orfana = await nuova()
+  await fs.rm(orfana.cartellaCopia, { recursive: true, force: true })
+  await rifiuta(copie.apri(orfana.meta.id, 'uno'), 404, /non c’è più/)
+  // Una copia a metà (scheda non completa) non si apre.
+  const metaFile = path.join(radice, `${dentro.meta.id}.json`)
+  const scheda = JSON.parse(await fs.readFile(metaFile, 'utf8'))
+  await fs.writeFile(metaFile, JSON.stringify({ ...scheda, completa: false }))
+  await rifiuta(copie.apri(dentro.meta.id, 'uno'), 409, /non è ancora pronta/)
+})

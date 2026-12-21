@@ -38,6 +38,9 @@ import type { Consumi, Storico, VoceStorico } from './storico.ts'
 
 const MAX_CORSE = 3
 const MAX_STORIA = 30
+/** Quanto si aspetta che una copia si liberi dalla corsa di prima, a passi, prima di rifiutare. */
+const ATTESA_COPIA_MS = 200
+const ATTESA_COPIA_MAX_MS = 10_000
 const MAX_PROMPT = 20_000
 const MAX_RISULTATO = 8000
 /** Una riga del flusso più lunga di così si salta (di solito è il contenuto di un file letto). */
@@ -93,6 +96,8 @@ interface Interna {
   finita: boolean
   /** Il gruppo di processi della corsa non ha più membri: si fissa alla prima volta che lo si vede, prima che il suo numero possa essere riusato. */
   gruppoMorto: boolean
+  /** La copia era già di qualcuno (il ciclo di correzione): se la corsa non parte non va scartata. */
+  copiaRiusata: boolean
   /** Claude Code ha dichiarato in `system/init` di usare quello che si è chiesto. Prima, niente lavoro: se manca, la corsa si ferma. */
   iniziata: boolean
   /** Quello che dice l'evento `result`, per il registro delle corse. */
@@ -111,6 +116,10 @@ export interface Opzioni {
   claudeDir: string
   onEvent: (event: OfficeEvent) => void
   onChange: () => void
+  /** Una corsa è finita (con il risultato, l'esito e l'errore): chi ne aspettava la fine, come le verifiche, la legge qui. */
+  alTermine?: (corsa: Corsa) => void
+  /** Quanto aspettare, al massimo, che una copia riaperta si liberi dalla corsa di prima (per le prove). */
+  attesaCopiaMs?: number
   /** Le copie isolate. Senza, una corsa che le chiede viene rifiutata. */
   copie?: Copie
   /** Il registro delle corse finite. Senza, le corse non lasciano traccia dopo che il sito si spegne. */
@@ -421,6 +430,11 @@ export function createEsecuzione(opz: Opzioni) {
       }
       void opz.storico.registra(voce)
     }
+    try {
+      opz.alTermine?.({ ...v })
+    } catch {
+      // Chi ascolta non deve rompere la chiusura della corsa.
+    }
     const finite = [...corse.values()].filter(x => x.finita).sort((a, b) => b.vista.inizio - a.vista.inizio)
     for (const vecchia of finite.slice(MAX_STORIA)) corse.delete(vecchia.vista.id)
     opz.onChange()
@@ -560,7 +574,7 @@ export function createEsecuzione(opz: Opzioni) {
       c.chiusura ??= { stato: 'fallita', errore: `non riesco ad avviare Claude Code (${(err as NodeJS.ErrnoException).code ?? 'errore'})` }
       finalizza(c, null)
       // Se non è mai partito non ha toccato niente: la copia non serve a nessuno. Se invece un processo c'è, la copia resta all'utente.
-      if (c.vista.copia !== null && figlio.pid === undefined) void opz.copie?.scarta(c.vista.copia).catch(() => undefined)
+      if (c.vista.copia !== null && figlio.pid === undefined && !c.copiaRiusata) void opz.copie?.scarta(c.vista.copia).catch(() => undefined)
     })
     figlio.on('exit', code => {
       // Quello che Claude ha lasciato in giro (comandi in background) non deve sopravvivergli.
@@ -574,7 +588,14 @@ export function createEsecuzione(opz: Opzioni) {
 
   // ---------- Avvio ----------
 
-  async function avvia(body: Record<string, unknown>): Promise<Corsa> {
+  /** Una corsa sta lavorando su questa copia (finché `claude` o un suo processo è vivo), o sta per partire. */
+  const copiaUsata = (id: string): boolean => copieInAvvio.has(id) || [...corse.values()].some(c => c.vista.copia === id && (!c.finita || gruppoVivo(c)))
+
+  /**
+   * Avvia una corsa. `interne.copia` (mai dal corpo della richiesta: lo passa solo il ciclo di correzione) è una copia isolata già esistente
+   * su cui lavorare invece di crearne una nuova.
+   */
+  async function avvia(body: Record<string, unknown>, interne: { copia?: string } = {}): Promise<Corsa> {
     if (!ascoltando) throw new HttpError(503, 'le corse partono solo dal sito avviato da solo (autostrada-sito), con il socket delle approvazioni attivo')
     const { profilo } = body
     if (!isProfilo(profilo)) throw new HttpError(400, 'scegli con cosa lanciare: abbonamento, pizzarouter, api:<nome> o provider:<nome>')
@@ -592,8 +613,10 @@ export function createEsecuzione(opz: Opzioni) {
     const maxTurni = entro(body.maxTurni, { ...LIMITI.maxTurni, predefinito: Math.min(agente?.maxTurns ?? LIMITI.maxTurni.predefinito, LIMITI.maxTurni.max) }, 'turni massimi', true)
     const maxSpesa = entro(body.maxSpesa, { ...LIMITI.maxSpesa, predefinito: scelta?.maxSpesa ?? LIMITI.maxSpesa.predefinito }, 'spesa massima')
     if (body.copiaIsolata !== undefined && typeof body.copiaIsolata !== 'boolean') throw new HttpError(400, 'copiaIsolata: vero o falso')
-    const copie = body.copiaIsolata === true ? opz.copie : undefined
-    if (body.copiaIsolata === true && copie === undefined) throw new HttpError(503, 'le copie isolate non sono attive in questo sito')
+    const riusa = interne.copia
+    if (riusa !== undefined && body.copiaIsolata !== undefined) throw new HttpError(400, 'copiaIsolata: o una copia nuova o una già esistente')
+    const copie = body.copiaIsolata === true || riusa !== undefined ? opz.copie : undefined
+    if ((body.copiaIsolata === true || riusa !== undefined) && copie === undefined) throw new HttpError(503, 'le copie isolate non sono attive in questo sito')
     const modelloVero = modelloPerProfilo(risolviProfilo(profilo, opz.dove), modello)
 
     const id = crypto.randomBytes(9).toString('base64url')
@@ -606,12 +629,25 @@ export function createEsecuzione(opz: Opzioni) {
       const { cartella, note } = await cartelleProgetto(progetto)
       lavoro = cartella
       if (copie !== undefined) {
-        copieInCreazione++
-        try {
-          copia = await copie.crea({ progetto, cartella, attivita: prompt })
-          copieInAvvio.add(copia.meta.id)
-        } finally {
-          copieInCreazione--
+        if (riusa !== undefined) {
+          // La corsa di prima può avere ancora un processo che muore: si aspetta un poco che la copia si liberi, poi la si prenota (senza attese tra il controllo e la prenotazione).
+          for (let atteso = 0; atteso < (opz.attesaCopiaMs ?? ATTESA_COPIA_MAX_MS) && copiaUsata(riusa); atteso += ATTESA_COPIA_MS) await new Promise(resolve => setTimeout(resolve, ATTESA_COPIA_MS))
+          if (copiaUsata(riusa)) throw new HttpError(409, 'un’altra corsa sta ancora lavorando su questa copia')
+          copieInAvvio.add(riusa)
+          try {
+            copia = await copie.apri(riusa, progetto)
+          } catch (err) {
+            copieInAvvio.delete(riusa)
+            throw err
+          }
+        } else {
+          copieInCreazione++
+          try {
+            copia = await copie.crea({ progetto, cartella, attivita: prompt })
+            copieInAvvio.add(copia.meta.id)
+          } finally {
+            copieInCreazione--
+          }
         }
         // In un posto privato la corsa resterebbe chiusa fuori dalla sua stessa cartella: il sandbox la nasconde e i permessi le negano ogni file.
         lavoro = await cartellaDiLavoro(copia.cwd, opz.dove).catch(() => {
@@ -679,6 +715,7 @@ export function createEsecuzione(opz: Opzioni) {
         scalata: false,
         finita: false,
         gruppoMorto: false,
+        copiaRiusata: riusa !== undefined,
         iniziata: false,
         consuntivo: undefined,
       }
@@ -704,7 +741,7 @@ export function createEsecuzione(opz: Opzioni) {
       // Se la corsa non è partita la copia non serve: si toglie, e non resta bloccata come «in uso».
       if (copia !== undefined && !partita) {
         copieInAvvio.delete(copia.meta.id)
-        await copie?.scarta(copia.meta.id).catch(() => undefined)
+        if (riusa === undefined) await copie?.scarta(copia.meta.id).catch(() => undefined)
       }
       throw err
     } finally {
@@ -809,6 +846,11 @@ export function createEsecuzione(opz: Opzioni) {
   return {
     avvia,
     ascolta,
+    /** La cartella di lavoro di un progetto (il campo «cartella» della sua scheda). */
+    async cartellaProgetto(progetto: string): Promise<string> {
+      if (!NOME_PROGETTO.test(progetto) || progetto === '.' || progetto === '..') throw new HttpError(400, 'nome del progetto non valido')
+      return (await cartelleProgetto(progetto)).cartella
+    },
     ferma(id: string): boolean {
       const c = corse.get(id)
       if (c === undefined || c.finita) return false
@@ -828,8 +870,7 @@ export function createEsecuzione(opz: Opzioni) {
       lasciaBlocco = undefined
     },
     /** Una corsa lavora su questa copia (finché `claude` o un suo processo è vivo), sta per partire, o una copia è in creazione. */
-    copiaInUso: (id: string): boolean =>
-      copieInCreazione > 0 || copieInAvvio.has(id) || [...corse.values()].some(c => c.vista.copia === id && (!c.finita || gruppoVivo(c))),
+    copiaInUso: (id: string): boolean => copieInCreazione > 0 || copiaUsata(id),
     elenco: (): Corsa[] => [...corse.values()].map(c => ({ ...c.vista })).sort((a, b) => b.inizio - a.inizio),
     /** Lo stato dei profili: l'abbonamento chiede a `claude`, gli altri guardano il file della chiave. Si ricorda per 3 secondi. */
     profili(): Promise<ProfiloVisto[]> {

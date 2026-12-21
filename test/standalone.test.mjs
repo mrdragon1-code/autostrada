@@ -1,6 +1,6 @@
 // Il sito senza Claude Code: parte da solo, dà i link da un socket, mostra gli agenti e li gestisce (anche dove girano).
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
@@ -703,4 +703,400 @@ test('una copia a metà (preparazione interrotta) si vede, non si guarda né si 
   assert.equal((await apri('/api/copie/scarta', { id })).status, 200)
   assert.deepEqual((await get('/api/copie')).copie, [])
   assert.deepEqual(await fs.readdir(radice), [], 'non resta niente sul disco')
+})
+
+test('le regole di rilevamento: si leggono, si provano con l\'anteprima senza salvare, si salvano solo con cookie, Origin ed etag giusti', async () => {
+  const cookie = await login()
+  const intestazioni = (origin = base()) => ({ cookie, origin, 'content-type': 'application/json' })
+  const get = async () => (await fetch(`${base()}/api/regole`, { headers: { cookie } })).json()
+  const post = (rotta, corpo, origin) => fetch(`${base()}${rotta}`, { method: 'POST', headers: intestazioni(origin), body: JSON.stringify(corpo) })
+  const file = path.join(brain, 'sistema', 'regole-errori.json')
+
+  assert.equal((await fetch(`${base()}/api/regole`)).status, 401)
+  assert.equal((await fetch(`${base()}/api/regole`, { method: 'POST', body: '{}' })).status, 401)
+  const prima = await get()
+  assert.deepEqual([prima.personalizzate, prima.regole, prima.predefinite], [false, prima.predefinite, prima.predefinite])
+  assert.equal(prima.regole.finestraGiorni, 30)
+  assert.deepEqual([prima.limiti.ultime.min, prima.limiti.ultime.max, prima.limiti.ultime.intero], [3, 100, true])
+
+  // L'anteprima risponde con le proposte che uscirebbero (qui nel registro c'è una sola corsa di un agente: nessuna) e non scrive il file.
+  const bozza = { ...prima.regole, minCorse: 2, quotaProblemi: 0.5 }
+  const anteprima = await post('/api/regole/anteprima', { regole: bozza })
+  assert.equal(anteprima.status, 200)
+  assert.ok(Array.isArray((await anteprima.json()).proposte))
+  assert.equal((await post('/api/regole/anteprima', { regole: { ...bozza, minCorse: 1 } })).status, 400)
+  assert.equal((await post('/api/regole/anteprima', { regole: bozza }, 'http://evil.example')).status, 403)
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' })
+
+  // Il salvataggio: Origin sbagliata no, valori fuori limite no, senza etag no; poi sì, con file 600.
+  assert.equal((await post('/api/regole', { regole: bozza, etag: prima.etag }, 'http://evil.example')).status, 403)
+  assert.equal((await post('/api/regole', { regole: { ...bozza, finestraGiorni: 9999 }, etag: prima.etag })).status, 400)
+  assert.equal((await post('/api/regole', { regole: bozza })).status, 400)
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' })
+  const salvate = await post('/api/regole', { regole: bozza, etag: prima.etag })
+  assert.equal(salvate.status, 200)
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
+  const dopo = await get()
+  assert.deepEqual([dopo.personalizzate, dopo.regole.minCorse], [true, 2])
+  // Un secondo salvataggio con l'etag di prima non cancella il primo.
+  const vecchio = await post('/api/regole', { regole: { ...bozza, ultime: 50 }, etag: prima.etag })
+  assert.equal(vecchio.status, 409)
+  assert.equal((await get()).regole.ultime, prima.regole.ultime)
+  // La rotta delle proposte continua a rispondere con le regole salvate.
+  const proposte = await fetch(`${base()}/api/proposte`, { headers: { cookie } })
+  assert.equal(proposte.status, 200)
+  assert.ok(Array.isArray((await proposte.json()).proposte))
+  await fs.rm(file)
+})
+
+test('le correzioni proposte: si leggono, si modificano, si scartano e si ripristinano solo con cookie e Origin giusti; un testo tuo resta anche se il problema sparisce', async () => {
+  const cookie = await login()
+  const get = async () => (await fetch(`${base()}/api/correzioni`, { headers: { cookie } })).json()
+  const post = (corpo, origin = base()) => fetch(`${base()}/api/correzioni`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+  const file = path.join(brain, '.storico', 'correzioni.json')
+  // La scheda del revisore com'è all'inizio (i test di prima l'hanno cambiata): ragionamento high, niente turni.
+  const schedaPrima = await fs.readFile(agentsFile('revisore'), 'utf8')
+  await fs.writeFile(agentsFile('revisore'), '---\nname: revisore\ndescription: Rivede il codice.\nmodel: sonnet\neffort: high\n---\nSei un revisore.\n')
+
+  assert.equal((await fetch(`${base()}/api/correzioni`)).status, 401)
+  assert.equal((await fetch(`${base()}/api/correzioni`, { method: 'POST', body: '{}' })).status, 401)
+  // Nel registro non c'è abbastanza per una proposta: la coda è vuota e il file non serve.
+  assert.deepEqual((await get()).correzioni, [])
+  await assert.rejects(fs.stat(file), { code: 'ENOENT' })
+
+  // Una correzione già in coda, con un testo scritto da te: il sito non la tocca anche se la corsa che l'aveva fatta nascere non c'è più.
+  const id = 'c0123456789ab'
+  const voce = { id, agente: 'revisore', tipo: 'costoso', testo: 'controlla il compito', corse: 4, modificata: true, stato: 'proposta', creata: 1, aggiornata: 2 }
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, JSON.stringify({ versione: 1, voci: [voce] }))
+  // Il revisore ha un ragionamento scelto (high): per «costoso» il sito propone di abbassarlo di un gradino.
+  const vista = { ...voce, rimedio: { campo: 'effort', da: 'high', a: 'medium' }, annullabile: false }
+  assert.deepEqual((await get()).correzioni, [vista])
+
+  assert.equal((await post({ id, azione: 'scarta' }, 'http://evil.example')).status, 403)
+  assert.equal((await post({ id: '../x', azione: 'scarta' })).status, 400)
+  assert.equal((await post({ id, azione: 'cancella' })).status, 400)
+  assert.equal((await post({ azione: 'scarta' })).status, 400)
+  assert.equal((await post({ id: 'c000000000000', azione: 'scarta' })).status, 404)
+  assert.equal((await post({ id, azione: 'modifica', testo: '' })).status, 400)
+  assert.deepEqual((await get()).correzioni, [vista])
+
+  const modificata = await post({ id, azione: 'modifica', testo: 'Prova con sonnet' })
+  assert.equal(modificata.status, 200)
+  assert.deepEqual([(await modificata.json()).correzione.testo, (await get()).correzioni[0].testo], ['Prova con sonnet', 'Prova con sonnet'])
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600)
+  await fs.writeFile(agentsFile('revisore'), schedaPrima)
+  // Scartata: la risposta lo dice; senza una proposta che la sostenga, al giro dopo non c'è più (se il problema tornasse, tornerebbe come nuova).
+  const scartata = await post({ id, azione: 'scarta' })
+  assert.deepEqual([scartata.status, (await scartata.json()).correzione.stato], [200, 'scartata'])
+  assert.deepEqual((await get()).correzioni, [])
+  assert.equal((await post({ id, azione: 'ripristina' })).status, 404)
+  await fs.rm(file)
+})
+
+test('applicare una correzione dal sito: si vede cosa cambierebbe, si applica solo con Consenti e valori giusti, si annulla, e la scheda cambia di una riga sola', async () => {
+  const cookie = await login()
+  const intestazioni = (origin = base()) => ({ cookie, origin, 'content-type': 'application/json' })
+  const get = async () => (await fetch(`${base()}/api/correzioni`, { headers: { cookie } })).json()
+  const post = (corpo, origin) => fetch(`${base()}/api/correzioni`, { method: 'POST', headers: intestazioni(origin), body: JSON.stringify(corpo) })
+  const scheda = agentsFile('revisore')
+  const registro = path.join(brain, '.storico', 'corse.jsonl')
+  const registroPrima = await fs.readFile(registro, 'utf8').catch(() => '')
+  const modoPrima = (await fs.stat(scheda)).mode & 0o777
+  const tabella = path.join(brain, 'sistema', 'agenti.json')
+  const tabellaPrima = await fs.readFile(tabella, 'utf8').catch(() => null)
+  const ripristinoScheda = await fs.readFile(scheda, 'utf8')
+  // La scheda del revisore com'è all'inizio (i test di prima l'hanno cambiata): senza turni scelti.
+  const schedaPrima = '---\nname: revisore\ndescription: Rivede il codice.\nmodel: sonnet\neffort: high\n---\nSei un revisore.\n'
+  await fs.writeFile(scheda, schedaPrima)
+  const riga = (n, errore) =>
+    JSON.stringify({
+      timestamp: new Date(Date.now() - 60_000 - n).toISOString(),
+      'gen_ai.operation.name': 'invoke_agent',
+      'gen_ai.agent.name': 'revisore',
+      'error.type': errore,
+      'autostrada.run.id': `prova-${n}`,
+      'autostrada.start': new Date(Date.now() - 120_000 - n).toISOString(),
+      'autostrada.profile': 'abbonamento',
+      'autostrada.project': 'alfa',
+      'autostrada.status': errore === '' ? 'finita' : 'fallita',
+      'autostrada.isolated_copy': false,
+    })
+  try {
+    // Una correzione per un agente che non ha più il file: non si applica niente (404), e la correzione non cambia.
+    const fantasma = { id: 'c0123456789ab', agente: 'fantasma', tipo: 'spesa-finita', testo: 'alza la spesa', corse: 3, modificata: true, stato: 'proposta', creata: 1, aggiornata: 2 }
+    await fs.mkdir(path.join(brain, '.storico'), { recursive: true })
+    await fs.writeFile(path.join(brain, '.storico', 'correzioni.json'), JSON.stringify({ versione: 1, voci: [fantasma] }))
+    assert.equal((await post({ id: fantasma.id, azione: 'applica', campo: 'maxSpesa', da: '', a: '1.5' })).status, 404)
+    assert.equal((await post({ id: fantasma.id, azione: 'annulla' })).status, 409)
+    assert.equal(await fs.readFile(tabella, 'utf8').catch(() => null), tabellaPrima, 'la tabella degli agenti non cambia')
+    await fs.rm(path.join(brain, '.storico', 'correzioni.json'))
+
+    // Tre corse del revisore, due finite per i turni: la proposta "turni finiti" nasce da sola, con la modifica che farebbe (nella scheda non c'è maxTurns: parte dai 30 predefiniti).
+    await fs.appendFile(registro, `${[riga(1, 'error_max_turns'), riga(2, 'error_max_turns'), riga(3, '')].join('\n')}\n`)
+    const proposta = (await get()).correzioni.find(c => c.agente === 'revisore' && c.tipo === 'turni-finiti')
+    assert.ok(proposta, 'la proposta c’è')
+    assert.deepEqual(proposta.rimedio, { campo: 'maxTurns', da: '', a: '45' })
+    assert.equal(proposta.stato, 'proposta')
+    assert.equal(await fs.readFile(scheda, 'utf8'), schedaPrima, 'guardare non cambia niente')
+
+    // Senza cookie, con un'altra Origin, con valori che non sono quelli visti o inventati: niente cambia.
+    assert.equal((await fetch(`${base()}/api/correzioni`, { method: 'POST', body: '{}' })).status, 401)
+    const visto = { id: proposta.id, azione: 'applica', ...proposta.rimedio }
+    assert.equal((await post(visto, 'http://evil.example')).status, 403)
+    for (const storto of [{ a: '99' }, { a: '' }, { da: '30' }, { campo: 'tools' }, { campo: 'effort', da: 'high', a: 'low' }, { campo: undefined }, { a: 45 }, { a: '45 ' }, { da: undefined }]) {
+      const risposta = await post({ ...visto, ...storto })
+      assert.ok([400, 409].includes(risposta.status), `${JSON.stringify(storto)} → ${risposta.status}`)
+    }
+    assert.equal((await post({ id: proposta.id, azione: 'applica' })).status, 409, 'senza dire cosa si è visto non si applica')
+    assert.equal((await post({ id: 'c000000000000', azione: 'applica', ...proposta.rimedio })).status, 404)
+    assert.equal(await fs.readFile(scheda, 'utf8'), schedaPrima)
+
+    // Applica: la scheda cambia di una riga, e le altre voci (anche quelle che il sito non conosce) restano.
+    const applicata = await post(visto)
+    assert.equal(applicata.status, 200)
+    assert.deepEqual((await applicata.json()).correzione.applicata.a, '45')
+    const dopo = await fs.readFile(scheda, 'utf8')
+    assert.match(dopo, /^maxTurns: 45$/m)
+    assert.equal(dopo.replace(/^maxTurns: 45\n/m, ''), schedaPrima, 'solo la riga nuova, il resto identico')
+    assert.equal((await fs.stat(scheda)).mode & 0o777, modoPrima, 'i permessi del file non cambiano')
+    const lista = (await get()).correzioni.find(c => c.id === proposta.id)
+    assert.deepEqual([lista.stato, lista.annullabile, lista.rimedio], ['applicata', true, null])
+    assert.equal((await post(visto)).status, 409, 'una volta sola')
+    assert.equal((await post({ id: proposta.id, azione: 'scarta' })).status, 409)
+    assert.equal((await post({ id: proposta.id, azione: 'modifica', testo: 'altro' })).status, 409)
+    assert.equal((await fs.readFile(scheda, 'utf8')), dopo)
+
+    // Se la scheda cambia da un'altra parte, annullare non la tocca.
+    await fs.writeFile(scheda, dopo.replace('maxTurns: 45', 'maxTurns: 50'))
+    assert.equal((await get()).correzioni.find(c => c.id === proposta.id).annullabile, false)
+    assert.equal((await post({ id: proposta.id, azione: 'annulla' })).status, 409)
+    assert.match(await fs.readFile(scheda, 'utf8'), /^maxTurns: 50$/m)
+    await fs.writeFile(scheda, dopo)
+
+    // Annulla: la scheda torna identica a com'era, e la correzione torna una proposta.
+    const annullata = await post({ id: proposta.id, azione: 'annulla' })
+    assert.equal(annullata.status, 200)
+    assert.equal(await fs.readFile(scheda, 'utf8'), schedaPrima)
+    assert.deepEqual((await get()).correzioni.find(c => c.id === proposta.id).rimedio, { campo: 'maxTurns', da: '', a: '45' })
+    assert.equal((await post({ id: proposta.id, azione: 'annulla' })).status, 409)
+
+    // «Togli dal registro»: non finché si può annullare; quando la scheda è stata cambiata da un'altra parte sì, e la scheda resta com'è.
+    await post(visto)
+    assert.equal((await post({ id: proposta.id, azione: 'rimuovi' })).status, 409, 'si può ancora annullare')
+    assert.equal((await post({ id: proposta.id, azione: 'rimuovi' }, 'http://evil.example')).status, 403)
+    assert.equal((await fetch(`${base()}/api/correzioni`, { method: 'POST', body: JSON.stringify({ id: proposta.id, azione: 'rimuovi' }) })).status, 401)
+    const applicataDi = await fs.readFile(scheda, 'utf8')
+    await fs.writeFile(scheda, applicataDi.replace('maxTurns: 45', 'maxTurns: 50'))
+    const tolta = await post({ id: proposta.id, azione: 'rimuovi' })
+    assert.deepEqual([tolta.status, (await tolta.json()).correzione.id], [200, proposta.id])
+    assert.match(await fs.readFile(scheda, 'utf8'), /^maxTurns: 50$/m, 'la scheda non si tocca')
+    assert.equal((await post({ id: proposta.id, azione: 'rimuovi' })).status, 404)
+    // Il problema c'è ancora: la proposta torna, nuova e con il rimedio calcolato sulla scheda di adesso.
+    const nuova = (await get()).correzioni.find(c => c.agente === 'revisore' && c.tipo === 'turni-finiti')
+    assert.deepEqual([nuova.stato, nuova.id !== proposta.id, nuova.rimedio], ['proposta', true, { campo: 'maxTurns', da: '50', a: '75' }])
+  } finally {
+    await fs.writeFile(scheda, ripristinoScheda)
+    await fs.writeFile(registro, registroPrima)
+    await fs.rm(path.join(brain, '.storico', 'correzioni.json'), { force: true })
+    if (tabellaPrima === null) await fs.rm(tabella, { force: true })
+    else await fs.writeFile(tabella, tabellaPrima)
+  }
+})
+
+test('i controlli di un progetto: si vedono dal package.json, il verificatore si crea solo a richiesta, e gli esiti del suo rapporto vanno nel registro (mai «ok» se il rapporto non torna)', async () => {
+  const cookie = await login()
+  const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
+  const post = (rotta, corpo, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+  const lavoroV = path.join(root, 'lavoro-verifiche')
+  const agente = agentsFile('verificatore')
+  await fs.mkdir(path.join(brain, 'progetti', 'verifiche'), { recursive: true })
+  await fs.mkdir(lavoroV, { recursive: true })
+  await fs.writeFile(path.join(brain, 'progetti', 'verifiche', 'progetto.md'), `---\nname: verifiche\ncartella: ${lavoroV}\n---\n# verifiche\n`)
+  await fs.writeFile(path.join(lavoroV, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', typecheck: 'tsc --noEmit', build: 'rm -rf dist', deploy: 'echo no' } }))
+
+  assert.equal((await fetch(`${base()}/api/controlli?progetto=verifiche`)).status, 401)
+  assert.equal((await fetch(`${base()}/api/controlli/verifica`, { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await fetch(`${base()}/api/controlli/agente`, { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await post('/api/controlli/agente', {}, 'http://evil.example')).status, 403)
+  assert.equal((await post('/api/controlli/verifica', { progetto: 'verifiche', controlli: ['test'], profilo: 'pizzarouter', copiaIsolata: false }, 'http://evil.example')).status, 403)
+
+  // Solo i tre nomi noti: build e deploy non si propongono; di ogni controllo si vede il comando fisso e lo script.
+  const prima = await get('/api/controlli?progetto=verifiche')
+  assert.deepEqual(prima.controlli.map(c => [c.nome, c.comando, c.script]), [['test', 'npm test', 'node --test'], ['typecheck', 'npm run typecheck', 'tsc --noEmit']])
+  assert.deepEqual([prima.agente, prima.inCorso, prima.esiti, prima.motivo], [false, null, [], ''])
+  const senzaCartella = await get('/api/controlli?progetto=non-esiste')
+  assert.deepEqual([senzaCartella.controlli, senzaCartella.motivo !== '', senzaCartella.agente], [[], true, false])
+
+  // Senza il verificatore non parte niente; il verificatore si crea solo con la richiesta e poi non si tocca più.
+  const corpo = { progetto: 'verifiche', controlli: ['test', 'typecheck'], profilo: 'pizzarouter', copiaIsolata: false }
+  assert.equal((await post('/api/controlli/verifica', corpo)).status, 409)
+  const creato = await post('/api/controlli/agente', {})
+  assert.deepEqual([creato.status, (await creato.json()).creato], [200, true])
+  const definizione = await fs.readFile(agente, 'utf8')
+  assert.match(definizione, /^tools: Bash, Read, Grep, Glob$/m)
+  assert.match(definizione, /^disallowedTools: Edit, Write, NotebookEdit$/m)
+  await fs.writeFile(agente, definizione.replace('effort: low', 'effort: medium'))
+  assert.equal((await (await post('/api/controlli/agente', {})).json()).creato, false)
+  assert.match(await fs.readFile(agente, 'utf8'), /^effort: medium$/m, 'un verificatore già c’è (anche cambiato da te): non si riscrive')
+  assert.equal((await get('/api/controlli?progetto=verifiche')).agente, true)
+
+  // Richieste sbagliate: niente parte.
+  for (const storto of [{ controlli: [] }, { controlli: ['build'] }, { controlli: ['lint'] }, { controlli: ['test', 'test'] }, { controlli: 'test' }, { progetto: 'non-esiste' }, { copiaIsolata: 'si' }, { profilo: 'inventato' }]) {
+    const risposta = await post('/api/controlli/verifica', { ...corpo, ...storto })
+    assert.ok([400, 404].includes(risposta.status), `${JSON.stringify(storto)} → ${risposta.status}`)
+  }
+  assert.deepEqual((await get('/api/controlli?progetto=verifiche')).esiti, [])
+
+  // Un rapporto giusto: gli esiti vanno nel registro, uno per controllo, con il numero di errori e le righe oscurate.
+  const rapporto = (oggetto, testo = 'Fatto.') => `${testo}\n\`\`\`json\n${typeof oggetto === 'string' ? oggetto : JSON.stringify(oggetto)}\n\`\`\``
+  await fs.writeFile(path.join(lavoroV, 'rapporto-finto.md'), rapporto({ controlli: [{ nome: 'test', esito: 'errori', errori: 2, righe: ['FAIL a.test.mjs', 'chiave sk-ant-api03-' + 'Q7'.repeat(20)] }, { nome: 'typecheck', esito: 'ok', errori: 0, righe: [] }] }))
+  const avviata = await post('/api/controlli/verifica', corpo)
+  assert.equal(avviata.status, 200)
+  const { run } = await avviata.json()
+  assert.deepEqual([run.agente, run.progetto, run.copia], ['verificatore', 'verifiche', null])
+  const dopo = await until(async () => {
+    const dati = await get('/api/controlli?progetto=verifiche')
+    return dati.esiti.length === 2 && dati
+  })
+  assert.deepEqual(dopo.esiti.map(e => [e.controllo, e.esito, e.errori, e.corsa, e.copia]).sort(), [['test', 'errori', 2, run.id, false], ['typecheck', 'ok', 0, run.id, false]])
+  assert.deepEqual(dopo.esiti.find(e => e.controllo === 'test').righe, ['FAIL a.test.mjs', 'chiave [REDATTO]'])
+  assert.equal(dopo.inCorso, null)
+  const registro = path.join(brain, '.storico', 'errori.jsonl')
+  assert.equal((await fs.stat(registro)).mode & 0o777, 0o600)
+  assert.doesNotMatch(await fs.readFile(registro, 'utf8'), /sk-ant|Q7Q7/)
+
+  // Un rapporto che non torna (ok con errori, controllo mancante): nessun «ok».
+  await fs.writeFile(path.join(lavoroV, 'rapporto-finto.md'), rapporto({ controlli: [{ nome: 'test', esito: 'ok', errori: 5, righe: [] }] }))
+  const seconda = await (await post('/api/controlli/verifica', corpo)).json()
+  const storto = await until(async () => {
+    const dati = await get('/api/controlli?progetto=verifiche')
+    return dati.esiti.filter(e => e.corsa === seconda.run.id).length === 2 && dati
+  })
+  assert.deepEqual(storto.esiti.filter(e => e.corsa === seconda.run.id).map(e => [e.controllo, e.esito]).sort(), [['test', 'non-verificato'], ['typecheck', 'non-verificato']])
+  // Senza rapporto del tutto (il file non c'è): lo stesso.
+  await fs.rm(path.join(lavoroV, 'rapporto-finto.md'))
+  const terza = await (await post('/api/controlli/verifica', { ...corpo, controlli: ['test'] })).json()
+  const vuoto = await until(async () => {
+    const dati = await get('/api/controlli?progetto=verifiche')
+    return dati.esiti.filter(e => e.corsa === terza.run.id).length === 1 && dati
+  })
+  assert.equal(vuoto.esiti.find(e => e.corsa === terza.run.id).esito, 'non-verificato')
+  assert.ok(vuoto.esiti.every(e => e.esito !== 'ok' || e.corsa === run.id), 'l’unico «ok» è quello del rapporto giusto')
+
+  // Gli esiti sono del progetto: un altro non li vede. E un package.json che è un collegamento non si legge (non propone controlli).
+  const lavoroW = path.join(root, 'lavoro-verifiche-due')
+  await fs.mkdir(path.join(brain, 'progetti', 'verifiche-due'), { recursive: true })
+  await fs.mkdir(lavoroW, { recursive: true })
+  await fs.writeFile(path.join(brain, 'progetti', 'verifiche-due', 'progetto.md'), `---\nname: verifiche-due\ncartella: ${lavoroW}\n---\n# due\n`)
+  await fs.writeFile(path.join(lavoroW, 'package.json'), JSON.stringify({ scripts: { lint: 'eslint .' } }))
+  const altro = await get('/api/controlli?progetto=verifiche-due')
+  assert.deepEqual([altro.controlli.map(c => c.nome), altro.esiti], [['lint'], []])
+  await fs.rm(path.join(lavoroW, 'package.json'))
+  await fs.symlink(path.join(lavoroV, 'package.json'), path.join(lavoroW, 'package.json'))
+  assert.deepEqual((await get('/api/controlli?progetto=verifiche-due')).controlli, [])
+})
+
+test('il ciclo di correzione dal sito: parte solo da errori già visti, lavora in una copia isolata, ricontrolla e finisce «risolto» senza toccare il progetto vero', async () => {
+  const cookie = await login()
+  const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
+  const post = (rotta, corpo, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+  const rapporto = oggetto => `Fatto.\n\`\`\`json\n${JSON.stringify(oggetto)}\n\`\`\``
+  const serie = [rapporto({ controlli: [{ nome: 'test', esito: 'errori', errori: 1, righe: ['FAIL b'] }] }), rapporto({ controlli: [{ nome: 'test', esito: 'ok', errori: 0, righe: [] }] })]
+  /** Un progetto che è un repo git con un commit, e la sua scheda nel cervello. */
+  const progetto = async (nome, file = {}) => {
+    const cartella = path.join(root, `lavoro-${nome}`)
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Prova', '-c', 'user.email=prova@localhost', ...args], { cwd: cartella, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } })
+    await fs.mkdir(cartella, { recursive: true })
+    await fs.writeFile(path.join(cartella, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }))
+    await fs.writeFile(path.join(cartella, 'rapporti-finti.json'), JSON.stringify(serie))
+    for (const [nomeFile, testo] of Object.entries(file)) await fs.writeFile(path.join(cartella, nomeFile), testo)
+    git('init', '-q', '-b', 'main')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'inizio')
+    await fs.mkdir(path.join(brain, 'progetti', nome), { recursive: true })
+    await fs.writeFile(path.join(brain, 'progetti', nome, 'progetto.md'), `---\nname: ${nome}\ncartella: ${cartella}\n---\n# ${nome}\n`)
+    return { cartella, git }
+  }
+  const { cartella: lavoroC, git } = await progetto('ciclo')
+  const copieCreate = async () => (await fs.readdir(path.join(root, 'copie')).catch(() => [])).filter(n => /^[0-9a-f]{16}$/.test(n)).length
+  const copieAllInizio = await copieCreate()
+
+  assert.equal((await fetch(`${base()}/api/cicli?progetto=ciclo`)).status, 401)
+  assert.equal((await fetch(`${base()}/api/cicli`, { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await fetch(`${base()}/api/cicli/ferma`, { method: 'POST', body: '{}' })).status, 401)
+  assert.equal((await post('/api/cicli/agente', {}, 'http://evil.example')).status, 403)
+  assert.equal((await post('/api/cicli/ferma', {}, 'http://evil.example')).status, 403)
+  const corpo = { progetto: 'ciclo', profilo: 'pizzarouter', controlli: ['test'], maxTentativi: 3, maxSpesa: 2 }
+  assert.equal((await post('/api/cicli', corpo, 'http://evil.example')).status, 403)
+
+  // Senza agenti non parte; il correttore si crea solo a richiesta, e non si riscrive.
+  const prima = await get('/api/cicli?progetto=ciclo')
+  assert.deepEqual([prima.correttore, prima.inCorso, prima.storia, prima.limiti.tentativi.max], [false, null, [], 5])
+  assert.equal((await post('/api/cicli', corpo)).status, 409, 'senza esiti e senza agenti')
+  const riga = (id, esito, errori, nome = 'ciclo') => JSON.stringify({ timestamp: new Date().toISOString(), id, progetto: nome, controllo: 'test', esito, errori, righe: errori > 0 ? ['FAIL a', 'FAIL b'] : [], corsa: 'prima', copia: true })
+  await fs.mkdir(path.join(brain, '.storico'), { recursive: true })
+  await fs.writeFile(path.join(brain, '.storico', 'errori.jsonl'), `${riga('e0123456789ab', 'errori', 2)}\n${riga('e0123456789ac', 'errori', 2, 'ciclo-sabota')}\n`, { mode: 0o600 })
+  const senzaAgenti = await post('/api/cicli', corpo)
+  assert.deepEqual([senzaAgenti.status, /correttore e verificatore/.test((await senzaAgenti.json()).error ?? '')], [409, true], 'con gli errori nel registro, ma senza gli agenti')
+  const creato = await post('/api/cicli/agente', {})
+  assert.deepEqual([creato.status, (await creato.json()).creato], [200, true])
+  assert.match(await fs.readFile(agentsFile('correttore'), 'utf8'), /^tools: Read, Grep, Glob, Edit, Write, Bash$/m)
+  assert.equal((await (await post('/api/cicli/agente', {})).json()).creato, false)
+  await post('/api/controlli/agente', {})
+  const pronto = await get('/api/cicli?progetto=ciclo')
+  assert.deepEqual([pronto.correttore, pronto.verificatore], [true, true])
+
+  // Richieste sbagliate: niente parte.
+  for (const storto of [{ controlli: [] }, { controlli: ['lint'] }, { controlli: ['test', 'test'] }, { maxTentativi: 9 }, { maxSpesa: 99 }, { maxSpesa: '2' }, { profilo: '' }, { profilo: 'inventato' }, { progetto: 'non-esiste' }]) {
+    const risposta = await post('/api/cicli', { ...corpo, ...storto })
+    assert.ok([400, 404, 409].includes(risposta.status), `${JSON.stringify(storto)} → ${risposta.status}`)
+  }
+  assert.equal((await post('/api/cicli/ferma', {})).status, 404, 'nessun ciclo in corso')
+  assert.deepEqual((await get('/api/cicli?progetto=ciclo')).storia, [])
+
+  const avviato = await post('/api/cicli', corpo)
+  assert.equal(avviato.status, 200)
+  const { ciclo } = await avviato.json()
+  assert.deepEqual([ciclo.stato, ciclo.progetto, ciclo.profilo, ciclo.maxTentativi, ciclo.maxSpesa], ['in-corso', 'ciclo', 'pizzarouter', 3, 2])
+  assert.match(ciclo.copia, /^[0-9a-f]{16}$/)
+  // Finché il ciclo è in corso la sua copia risulta occupata, anche negli intervalli tra una corsa e l'altra (si guarda la copia prima, poi il ciclo:
+  // se il ciclo è ancora in corso dopo, lo era anche prima).
+  let controlli = 0
+  const finito = await until(async () => {
+    const elenco = (await get('/api/copie')).copie
+    const dati = await get('/api/cicli?progetto=ciclo')
+    if (dati.inCorso !== null) {
+      controlli++
+      assert.equal(elenco.find(x => x.id === ciclo.copia)?.inCorso, true, 'la copia del ciclo in corso è occupata')
+    }
+    return dati.storia.length === 1 && dati
+  }, 30_000)
+  assert.ok(controlli > 0, 'si è visto il ciclo in corso almeno una volta')
+  const [c] = finito.storia
+  assert.deepEqual([c.stato, c.motivo, c.copia, c.restano, c.tentativi.map(t => [t.n, t.errori, t.nonOk])], ['risolto', '', ciclo.copia, [], [[1, 1, 1], [2, 0, 0]]])
+  assert.ok(c.speso > 0 && c.speso < 2)
+  assert.equal(finito.inCorso, null)
+  assert.equal((await fs.stat(path.join(brain, '.storico', 'cicli.jsonl'))).mode & 0o777, 0o600)
+
+  // Il lavoro del correttore è nella copia; il progetto vero è com'era.
+  assert.equal(await fs.readFile(path.join(root, 'copie', ciclo.copia, 'corretto.txt'), 'utf8'), 'toccato dal correttore\n')
+  await assert.rejects(fs.stat(path.join(lavoroC, 'corretto.txt')), { code: 'ENOENT' })
+  assert.equal(git('status', '--porcelain').trim(), '', 'il progetto vero non è stato toccato')
+  assert.equal((await copieCreate()) - copieAllInizio, 1, 'tutto il ciclo in una sola copia')
+  // Le due verifiche del ciclo sono nel registro dei controlli, sulla copia.
+  const esiti = (await get('/api/controlli?progetto=ciclo')).esiti
+  assert.deepEqual(esiti.filter(e => e.corsa !== 'prima').map(e => [e.esito, e.errori, e.copia, e.ciclo]).sort(), [['errori', 1, true, true], ['ok', 0, true, true]])
+  assert.equal(esiti.find(e => e.corsa === 'prima').ciclo, false, 'quello di partenza è del progetto')
+
+  // Un correttore che bara cambiando lo script del test in package.json ferma il ciclo: nessuna verifica «ok» su un comando cambiato.
+  await progetto('ciclo-sabota', { 'sabota.txt': 'si\n' })
+  const sabotato = await post('/api/cicli', { ...corpo, progetto: 'ciclo-sabota' })
+  assert.equal(sabotato.status, 200)
+  const fermato = await until(async () => {
+    const dati = await get('/api/cicli?progetto=ciclo-sabota')
+    return dati.storia.length === 1 && dati
+  }, 30_000)
+  assert.deepEqual([fermato.storia[0].stato, /script di «test» in package\.json è cambiato/.test(fermato.storia[0].motivo), fermato.storia[0].tentativi.length], ['interrotto', true, 1])
+  assert.equal((await get('/api/controlli?progetto=ciclo-sabota')).esiti.filter(e => e.corsa !== 'prima').length, 0, 'nessuna verifica è partita')
 })

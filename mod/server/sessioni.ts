@@ -46,6 +46,8 @@ interface FileLetto {
   size: number
   mtimeMs: number
   ino: number
+  /** Il momento dell'ultima modifica dell'inode: non si può rimettere indietro, quindi tradisce un file riscritto con stessa dimensione, data e numero di inode. Manca nelle cache vecchie. */
+  ctimeMs?: number
   /** Fino a dove si è letto: dopo l'ultima riga intera. */
   offset: number
   /** Vero se non resta niente da leggere (a parte una riga ancora a metà): falso se il budget è finito prima. */
@@ -214,7 +216,7 @@ async function caricaStato(file: string): Promise<Stato> {
       const f = oggetto(v)
       const size = numero(f.size)
       const offset = Math.min(numero(f.offset), size)
-      if (NOME_FILE.test(chiave)) stato.file[chiave] = { size, mtimeMs: numero(f.mtimeMs), ino: numero(f.ino), offset, fine: typeof f.fine === 'boolean' ? f.fine : offset >= size }
+      if (NOME_FILE.test(chiave)) stato.file[chiave] = { size, mtimeMs: numero(f.mtimeMs), ino: numero(f.ino), ...(typeof f.ctimeMs === 'number' ? { ctimeMs: f.ctimeMs } : {}), offset, fine: typeof f.fine === 'boolean' ? f.fine : offset >= size }
     }
   } catch {
     // Mancante, un collegamento, troppo grande o rotto: si rifà.
@@ -231,6 +233,7 @@ interface FileSessione {
   size: number
   mtimeMs: number
   ino: number
+  ctimeMs: number
 }
 
 /** I file di sessione veri (non collegamenti), dai più recenti. */
@@ -245,7 +248,7 @@ async function elencaFile(claudeDir: string): Promise<FileSessione[]> {
       if (!NOME.test(id) || id.startsWith('.')) continue
       const full = path.join(radice, dir.name, voce.name)
       const info = await fs.lstat(full).catch(() => undefined)
-      if (info?.isFile()) out.push({ chiave: `${dir.name}/${id}`, full, slug: dir.name, id, size: info.size, mtimeMs: info.mtimeMs, ino: info.ino })
+      if (info?.isFile()) out.push({ chiave: `${dir.name}/${id}`, full, slug: dir.name, id, size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, ctimeMs: info.ctimeMs })
     }
   }
   return out.sort((a, b) => b.mtimeMs - a.mtimeMs || a.chiave.localeCompare(b.chiave))
@@ -278,13 +281,13 @@ export async function indicizzaSessioni(claudeDir: string, brain: string, { budg
   let completo = true
   for (const f of elenco) {
     const prima = stato.file[f.chiave]
-    if (prima !== undefined && prima.size === f.size && prima.mtimeMs === f.mtimeMs && prima.ino === f.ino && prima.fine) continue
+    if (prima !== undefined && prima.size === f.size && prima.mtimeMs === f.mtimeMs && prima.ino === f.ino && prima.fine && (prima.ctimeMs === undefined || prima.ctimeMs === f.ctimeMs)) continue
     if (rimasto <= 0) {
       completo = false
       continue
     }
     // Un file più corto di prima, o un altro file con lo stesso nome, è stato riscritto: si riparte da capo.
-    const riparti = prima === undefined || f.size < prima.offset || prima.ino !== f.ino
+    const riparti = prima === undefined || f.size < prima.offset || prima.ino !== f.ino || (prima.size === f.size && prima.ctimeMs !== undefined && prima.ctimeMs !== f.ctimeMs)
     const sessione = riparti || stato.sessioni[f.id] === undefined ? nuova(f.id, f.slug) : stato.sessioni[f.id]!
     const letto = await leggiFile(f.full, riparti ? 0 : prima!.offset, f.size, rimasto, testo => applica(testo, sessione, brain)).catch(() => undefined)
     if (letto === undefined) continue
@@ -292,7 +295,7 @@ export async function indicizzaSessioni(claudeDir: string, brain: string, { budg
     if (!letto.fine) completo = false
     if (sessione.fineMs === 0) sessione.fineMs = f.mtimeMs
     stato.sessioni[f.id] = sessione
-    stato.file[f.chiave] = { size: f.size, mtimeMs: f.mtimeMs, ino: f.ino, offset: letto.offset, fine: letto.fine }
+    stato.file[f.chiave] = { size: f.size, mtimeMs: f.mtimeMs, ino: f.ino, ctimeMs: f.ctimeMs, offset: letto.offset, fine: letto.fine }
     cambiato = true
   }
   // Senza una richiesta tua non è una sessione di lavoro; oltre il tetto restano le più recenti.

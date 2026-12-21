@@ -15,16 +15,16 @@ export interface EsitoComando {
 
 /** Come si avviano i programmi di sistema: sempre con argomenti separati, mai con una shell. */
 export interface Esecutore {
-  esegui(file: string, args: string[], env?: Record<string, string>, attesaMs?: number): Promise<EsitoComando>
+  esegui(file: string, args: string[], env?: Record<string, string>, attesaMs?: number, cwd?: string): Promise<EsitoComando>
   eseguiSync(file: string, args: string[]): EsitoComando
   /** Lascia andare il programma per conto suo (browser): un errore di avvio si ignora. */
   avvia(file: string, args: string[], opz: { detached: boolean }): void
 }
 
 export const esecutoreVero: Esecutore = {
-  esegui: (file, args, env, attesaMs = 20_000) =>
+  esegui: (file, args, env, attesaMs = 20_000, cwd) =>
     new Promise(resolve => {
-      execFile(file, args, { ...(env === undefined ? {} : { env }), timeout: attesaMs, maxBuffer: 256 * 1024, encoding: 'utf8', windowsHide: true }, (err, stdout) => {
+      execFile(file, args, { ...(env === undefined ? {} : { env }), ...(cwd === undefined ? {} : { cwd }), timeout: attesaMs, maxBuffer: 256 * 1024, encoding: 'utf8', windowsHide: true }, (err, stdout) => {
         resolve({ code: err === null ? 0 : typeof err.code === 'number' ? err.code : null, stdout: typeof stdout === 'string' ? stdout : '' })
       })
     }),
@@ -60,6 +60,26 @@ const SISTEMA = /^(?:[^\\]+\\)?(?:system|système|sistema)$/i
 /** Le sigle di `icacls` che danno il potere di modificare (o di cambiare i permessi, o di diventare proprietari). */
 /** Quanto si aspetta `rm` su un albero grande: la prova di 20 s dei comandi brevi lo fermerebbe a metà. */
 const ATTESA_RIMOZIONE_MS = 10 * 60_000
+/**
+ * Toglie, dalla cartella corrente, un albero più profondo di PATH_MAX: scende un livello alla volta con nomi relativi, così nessun
+ * percorso supera il limite. Serve quando `rm` non ci riesce (i coreutils in Rust, per esempio, usano percorsi interi).
+ */
+const SVUOTA_ALBERO = `
+const fs = require('node:fs')
+const scendi = []
+for (;;) {
+  try { fs.chmodSync('.', 0o700) } catch {}
+  let sotto
+  for (const nome of fs.readdirSync('.')) {
+    if (sotto === undefined && fs.lstatSync(nome).isDirectory()) sotto = nome
+    else if (!fs.lstatSync(nome).isDirectory()) fs.unlinkSync(nome)
+  }
+  if (sotto !== undefined) { process.chdir(sotto); scendi.push(sotto); continue }
+  if (scendi.length === 0) break
+  process.chdir('..')
+  fs.rmdirSync(scendi.pop())
+}
+`
 /** Gli account che possono sempre cambiare i permessi di un file: SYSTEM (S-1-5-18) e Administrators (S-1-5-32-544), anche quando `icacls` li scrive come SID. */
 const SID_AMMESSI = /^\*?S-1-5-(?:18|32-544)$/i
 const DIRITTI_DI_SCRITTURA = new Set(['F', 'M', 'W', 'WD', 'AD', 'WO', 'WDAC', 'GW', 'GA', 'DC', 'D'])
@@ -321,7 +341,10 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
     const env = { PATH: percorsoProgrammi() }
     await esecutore.esegui('chmod', ['-R', 'u+rwX', '--', cartella], env, ATTESA_RIMOZIONE_MS)
     const esito = await esecutore.esegui('rm', ['-rf', '--', cartella], env, ATTESA_RIMOZIONE_MS)
-    if (esito.code !== 0) throw new Error(`non riesco a togliere ${cartella}`)
+    if (esito.code === 0) return
+    const svuota = await esecutore.esegui(process.execPath, ['-e', SVUOTA_ALBERO], env, ATTESA_RIMOZIONE_MS, cartella)
+    if (svuota.code !== 0) throw new Error(`non riesco a togliere ${cartella}`)
+    await file.promises.rm(cartella, { recursive: true, force: true })
   }
 
   // ---------- Il resto del sistema ----------

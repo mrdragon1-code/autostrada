@@ -1,12 +1,13 @@
 // Le differenze tra Linux e Windows (vedi `piattaforma.ts`), provate con un sistema, un ambiente, un file system e dei comandi finti:
 // nessun programma vero parte, e Windows si prova anche da Linux.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-import { creaPiattaforma } from '../mod/server/piattaforma.ts'
+import { creaPiattaforma, esecutoreVero } from '../mod/server/piattaforma.ts'
 
 const COSTANTI = { X_OK: 1, O_NOFOLLOW: 256, O_NONBLOCK: 2048 }
 const SYSTEM = 'NT AUTHORITY\\SYSTEM'
@@ -46,8 +47,8 @@ function mondo({ sistema = 'win32', env = {}, file = [], cartelle = [], risposte
       },
     },
     esecutore: {
-      esegui: async (f, a, e, ms) => {
-        registro.comandi.push({ file: f, args: a, env: e, ms })
+      esegui: async (f, a, e, ms, cwd) => {
+        registro.comandi.push({ file: f, args: a, env: e, ms, ...(cwd === undefined ? {} : { cwd }) })
         return risposte(f, a)
       },
       eseguiSync: (f, a) => {
@@ -287,8 +288,25 @@ test('rimuoviForzato su Windows toglie la sola lettura a tutto l\'albero e poi l
   await l.p.rimuoviForzato('/tmp/x')
   assert.deepEqual(l.registro.comandi.map(c => [c.file, c.args, c.env]), [['chmod', ['-R', 'u+rwX', '--', '/tmp/x'], { PATH: '/bin' }], ['rm', ['-rf', '--', '/tmp/x'], { PATH: '/bin' }]])
   assert.deepEqual(l.registro.comandi.map(c => c.ms), [10 * 60_000, 10 * 60_000], 'rm su un albero grande non si ferma a 20 s')
-  const rotto = mondo({ sistema: 'linux', risposte: f => ({ code: f === 'rm' ? 1 : 0, stdout: '' }) })
+  const rotto = mondo({ sistema: 'linux', risposte: f => ({ code: f === 'rm' || f === process.execPath ? 1 : 0, stdout: '' }) })
   await assert.rejects(rotto.p.rimuoviForzato('/tmp/x'), /non riesco a togliere/)
+  const profondo = mondo({ sistema: 'linux', risposte: f => ({ code: f === 'rm' ? 1 : 0, stdout: '' }) })
+  await profondo.p.rimuoviForzato('/tmp/x')
+  assert.deepEqual(profondo.registro.comandi.map(c => c.file), ['chmod', 'rm', process.execPath], 'se rm non riesce, si scende un livello alla volta')
+})
+
+test('rimuoviForzato: se rm non riesce, un albero più profondo di PATH_MAX con cartelle chiuse si toglie lo stesso', { skip: process.platform === 'win32' }, async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'profondo-'))
+  const costruisci = `
+    const fs = require('node:fs')
+    process.chdir(process.argv[1])
+    for (let i = 0; i < 6000; i++) { fs.mkdirSync('xxxxxxxxxx'); fs.writeFileSync('file.txt', 'x'); process.chdir('xxxxxxxxxx') }
+    for (let i = 6000; i > 0; i--) { process.chdir('..'); if (i === 5000) fs.chmodSync('xxxxxxxxxx', 0); if (i === 3000) fs.chmodSync('xxxxxxxxxx', 0o500) }
+  `
+  execFileSync(process.execPath, ['-e', costruisci, base])
+  const p = creaPiattaforma({ esecutore: { ...esecutoreVero, esegui: (f, a, e, ms, cwd) => (f === 'rm' ? Promise.resolve({ code: 1, stdout: '' }) : esecutoreVero.esegui(f, a, e, ms, cwd)) } })
+  await p.rimuoviForzato(base)
+  await assert.rejects(fs.stat(base), { code: 'ENOENT' })
 })
 
 // ---------- Browser e cartelle ----------

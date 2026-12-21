@@ -451,7 +451,7 @@ test('una corsa di Claude parte dal sito: chiede il permesso nelle approvazioni,
 
   assert.equal((await fetch(`${base()}/api/runs`)).status, 401)
   assert.equal((await fetch(`${base()}/api/profiles`)).status, 401)
-  assert.deepEqual(await get('/api/runs'), { abilitato: true, motivo: '', runs: [] })
+  assert.deepEqual(await get('/api/runs'), { abilitato: true, motivo: '', runs: [], sandboxDisponibile: true })
   const { profili } = await get('/api/profiles')
   assert.equal(profili.find(p => p.profilo === 'pizzarouter').stato, 'pronto')
   assert.ok(!JSON.stringify(profili).includes('chiave-di-prova'))
@@ -747,6 +747,24 @@ test('le regole di rilevamento: si leggono, si provano con l\'anteprima senza sa
   assert.equal(proposte.status, 200)
   assert.ok(Array.isArray((await proposte.json()).proposte))
   await fs.rm(file)
+})
+
+test('la modalità senza sandbox: le rotte sono protette, e dove il sandbox c\'è (Linux) l\'interruttore non si accende e non si scrive niente', async () => {
+  const cookie = await login()
+  const post = (corpo, origin = base()) => fetch(`${base()}/api/corse/config`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+  const file = path.join(brain, 'sistema', 'corse.json')
+
+  assert.equal((await fetch(`${base()}/api/corse/config`)).status, 401)
+  assert.equal((await fetch(`${base()}/api/corse/config`, { method: 'POST', body: '{}' })).status, 401)
+  const stato = await (await fetch(`${base()}/api/corse/config`, { headers: { cookie } })).json()
+  assert.deepEqual([stato.sandboxDisponibile, stato.senzaSandbox], [process.platform !== 'win32', false])
+  assert.equal((await post({ senzaSandbox: true, etag: stato.etag }, 'http://evil.example')).status, 403)
+  const rifiutata = await post({ senzaSandbox: true, etag: stato.etag })
+  assert.equal(rifiutata.status, process.platform === 'win32' ? 200 : 409)
+  if (process.platform !== 'win32') {
+    assert.match((await rifiutata.json()).error, /sempre obbligatorio/)
+    await assert.rejects(fs.stat(file), { code: 'ENOENT' })
+  }
 })
 
 test('le correzioni proposte: si leggono, si modificano, si scartano e si ripristinano solo con cookie e Origin giusti; un testo tuo resta anche se il problema sparisce', async () => {

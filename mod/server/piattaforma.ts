@@ -362,6 +362,10 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
 
   return {
     windows,
+    /** Il sandbox dei comandi di Claude Code esiste solo su Linux (e macOS, WSL2): su Windows nativo no. */
+    sandboxDisponibile: !windows,
+    /** Il modulo `path` di questa piattaforma: separatori e radici di Windows anche quando il codice gira altrove (le prove). */
+    percorsi: P,
     /** Il comando che accende il sito, da dire a chi lo trova spento. */
     comandoAvvioSito: windows ? 'autostrada-sito.cmd start' : 'systemctl --user start autostrada-sito',
     nullDevice: sistema.devNull,

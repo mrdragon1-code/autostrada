@@ -8,7 +8,7 @@ Linux (completo) e Windows (plugin, cervello e sito da `/cervello`). Requisiti: 
 | Sito da `/cervello` (vive quanto la sessione) | sì | sì |
 | Chat di Claude Desktop (`--con-chat` / `-ConChat`) | sì | sì |
 | Sito sempre acceso (systemd), `autostrada-sito` | sì | no |
-| Corse, copie isolate, Approvazioni, Controlli, Correzione, Piano dei compiti | sì | no: il codice usa il sandbox di Claude Code e socket con permessi Unix, non provati su Windows |
+| Corse, copie isolate, Approvazioni, Controlli, Correzione, Piano dei compiti | sì | solo con la modalità *senza sandbox* (Corse): il sandbox di Claude Code su Windows non esiste; non verificato su Windows vero (vedi README, Corse → Windows) |
 
 Su Windows, per avere tutto, installa WSL2 e lancia `./install.sh` lì dentro.
 

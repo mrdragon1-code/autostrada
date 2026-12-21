@@ -29,7 +29,7 @@ const primoTesto = (input, nome) => (typeof input?.[nome] === 'string' && input[
 
 /** Quello che l'utente vede e approva: per Bash il comando intero, per i file il percorso, per il resto gli argomenti. */
 function etichetta(tool, input) {
-  const campo = { Bash: 'command', Read: 'file_path', Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path', WebFetch: 'url', WebSearch: 'query' }[tool]
+  const campo = { Bash: 'command', PowerShell: 'command', Read: 'file_path', Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path', WebFetch: 'url', WebSearch: 'query' }[tool]
   return (campo === undefined ? undefined : primoTesto(input, campo)) ?? JSON.stringify(input ?? {})
 }
 

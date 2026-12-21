@@ -6,6 +6,7 @@ import { call, clock, shortModel, useLive, type Agenti, type Brain, type Corsa, 
 import { Campo, Empty, ModelTag, useNotice, useRemembered } from '../parts/ui'
 import { EFFORTS, MODELS } from './Agenti'
 import { CopieIsolate } from './CopieIsolate'
+import { ModalitaSenzaSandbox } from './ModalitaSenzaSandbox'
 import { COSTO, StoricoCorse } from './StoricoCorse'
 
 const MAX_PROMPT = 20_000
@@ -131,10 +132,12 @@ export function Corse({ brain }: { brain: Brain | undefined }) {
     <section className="page">
       <header className="page-head">
         <h1>Corse</h1>
-        <p className="lead">Claude Code lanciato da qui, con le sue credenziali e in un sandbox. Quello che chiede di fare e non è già permesso arriva in Approvazioni</p>
+        <p className="lead">Claude Code lanciato da qui, con le sue credenziali e in un sandbox (su Windows solo con la modalità senza sandbox). Quello che chiede di fare e non è già permesso arriva in Approvazioni</p>
       </header>
 
       {!abilitato && live.data !== undefined && <p className="form-note">Le corse non sono disponibili: {live.data.motivo}</p>}
+
+      {live.data?.sandboxDisponibile === false && <ModalitaSenzaSandbox ricarica={() => void live.reload()} />}
 
       <form className="form run-form" onSubmit={e => void lancia(e)}>
         <fieldset disabled={!abilitato}>
@@ -272,6 +275,7 @@ export function Corse({ brain }: { brain: Brain | undefined }) {
                     <span className="meta">
                       · {STATI[c.stato]} · {etichettaProfilo(c.profilo)} · {c.progetto}
                       {c.copia !== null && ' · copia isolata'}
+                      {!c.sandbox && ' · senza sandbox'}
                     </span>
                   </strong>
                   <span className="row-sub">{c.prompt}</span>

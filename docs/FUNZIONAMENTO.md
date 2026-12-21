@@ -74,7 +74,7 @@ Panoramica, Progetti (schede, Controlli, Correzione degli errori, Piano dei comp
 
 ### Corse: Claude Code lanciato dal sito
 
-`claude -p` parte in un sandbox (cartella del progetto e le sue note, rete spenta) con un ambiente costruito da zero. Ogni profilo (`abbonamento`, `pizzarouter`, `api:<nome>`, `provider:<nome>`) ha le sue credenziali in una cartella a parte: non si mescolano mai. Ciò che non è già permesso arriva in **Approvazioni**; senza risposta entro due minuti la risposta è no. Le corse hanno limiti di turni, spesa e tempo, e possono lavorare su una **copia isolata** dei file (ramo `autostrada/<id>` da tenere o scartare).
+`claude -p` parte in un sandbox (cartella del progetto e le sue note, rete spenta) con un ambiente costruito da zero. Ogni profilo (`abbonamento`, `pizzarouter`, `api:<nome>`, `provider:<nome>`) ha le sue credenziali in una cartella a parte: non si mescolano mai. Ciò che non è già permesso arriva in **Approvazioni**; senza risposta entro due minuti la risposta è no. Le corse hanno limiti di turni, spesa e tempo, e possono lavorare su una **copia isolata** dei file (ramo `autostrada/<id>` da tenere o scartare). Su Windows nativo il sandbox non esiste: le corse partono solo con l'opt-in *senza sandbox* (`<cervello>/sistema/corse.json`), vedi *Sicurezza in breve*.
 
 ### Il ciclo di miglioramento
 
@@ -92,6 +92,7 @@ Regola di sicurezza fissa: nessuna correzione automatica tocca strumenti, permes
 - Solo locale, solo `127.0.0.1`, socket con permessi 600, un solo sito per socket.
 - Nessuna chiave nel repository né nei file del cervello: le chiavi stanno in `~/.config/opencode/secrets/` (permessi 600) e passano ai processi con `apiKeyHelper`, mai negli argomenti o nell'ambiente.
 - Il sandbox riduce i danni; il cancello vero è la tua approvazione.
+- Windows: senza sandbox. Con l'opt-in **Corse → Lavora senza sandbox** (`<cervello>/sistema/corse.json`, 0600, spento per scelta predefinita; ignorato su Linux, dove il sandbox non si spegne mai) i comandi possono leggere e scrivere ovunque nel profilo: ogni comando e ogni modifica chiede il consenso in Approvazioni, ma nessun confine lo impone. Il sito non scrive il blocco `sandbox`, nega ai percorsi privati Read/Edit e le regole Bash/PowerShell gemelle, mette `ask` su ogni strumento che scrive, esegue comandi o va in rete, e segna la corsa «senza sandbox» nello storico. Verificato con prove su un Windows finto: le impostazioni generate, il rifiuto senza consenso, l'identità di quelle di Linux. **Non verificato su un Windows vero:** le regole di percorso `//c/…`, il matching dei pattern dei comandi, l'hook senza shell, `apiKeyHelper` via `cmd`, i nomi degli strumenti PowerShell.
 - Redazione dei segreti: riduce il rischio, non lo elimina (vedi *Limiti* nel README).
 
 ## Sviluppo

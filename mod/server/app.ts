@@ -25,6 +25,7 @@ import { creaBiblioteca, vistaBiblioteca, vistaCatalogo } from './biblioteca.ts'
 import { collegateA, creaCacheBreve, datiGrafo } from './grafo-dati.ts'
 import { openIndice, type Indice } from './indice.ts'
 import { dovePredefinito } from './lancio.ts'
+import { cambiaModalita, leggiModalita } from './modalita.ts'
 import { mcpConfig } from './mcp-config.ts'
 import { createOffice } from './office.ts'
 import { OPENCODE_URL, followOpencodePermissions } from './opencode-permessi.ts'
@@ -526,7 +527,15 @@ async function api(req: http.IncomingMessage, res: Reply, url: URL) {
       return reply(res, 200, { ok: true })
     }
     case 'GET /api/runs':
-      return reply(res, 200, { abilitato: motivoCorse === '', motivo: motivoCorse, runs: esecuzione.elenco() })
+      return reply(res, 200, { abilitato: motivoCorse === '', motivo: motivoCorse, runs: esecuzione.elenco(), sandboxDisponibile: piattaforma.sandboxDisponibile })
+    case 'GET /api/corse/config': {
+      const { senzaSandbox, etag, avviso } = await leggiModalita(BRAIN)
+      return reply(res, 200, { sandboxDisponibile: piattaforma.sandboxDisponibile, senzaSandbox: piattaforma.sandboxDisponibile ? false : senzaSandbox, etag, ...(avviso === undefined ? {} : { avviso }) })
+    }
+    case 'POST /api/corse/config': {
+      const salvata = await inSerie(async () => cambiaModalita(BRAIN, piattaforma, await readJson(req)))
+      return reply(res, 200, { sandboxDisponibile: piattaforma.sandboxDisponibile, ...salvata })
+    }
     case 'GET /api/pizzarouter/modelli':
       return reply(res, 200, await modelliPizza(url.searchParams.get('aggiorna') === '1'))
     case 'GET /api/proposte':

@@ -51,6 +51,8 @@ export interface VoceStorico {
   consumi: Consumi | null
   sessione: string
   copia: boolean
+  /** I comandi giravano nel sandbox. Falso solo su Windows nativo, con il consenso dell'utente; le righe di prima (solo Linux) valgono vero. */
+  sandbox: boolean
 }
 
 export interface Totale {
@@ -108,6 +110,7 @@ function aRiga(v: VoceStorico): Record<string, unknown> {
   metti('autostrada.turns', v.turni === null ? undefined : intero(v.turni))
   metti('autostrada.cost_usd', v.costo === null ? undefined : decimale(v.costo))
   riga['autostrada.isolated_copy'] = v.copia
+  if (!v.sandbox) riga['autostrada.sandbox'] = false
   return riga
 }
 
@@ -149,6 +152,7 @@ function daRiga(valore: unknown): VoceStorico | undefined {
         : { input, output, cacheLetti: intero(r['gen_ai.usage.cache_read.input_tokens']) ?? 0, cacheScritti: intero(r['gen_ai.usage.cache_write.input_tokens']) ?? 0 },
     sessione: typeof sessione === 'string' && SESSIONE.test(sessione) ? sessione : '',
     copia: r['autostrada.isolated_copy'] === true,
+    sandbox: r['autostrada.sandbox'] !== false,
   }
 }
 

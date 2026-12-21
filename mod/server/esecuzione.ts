@@ -1,5 +1,5 @@
 // Le corse di Claude Code lanciate dal sito. Ogni corsa è un processo `claude -p` con le sue credenziali e il suo sandbox
-// (li costruisce `lancio.ts`). Qui lo si avvia, se ne legge il flusso, si controlla che usi quello che deve usare, si girano
+// (li costruisce `lancio.ts`; su Windows nativo, dove il sandbox non esiste, solo con il consenso dell'utente: vedi `modalita.ts`). Qui lo si avvia, se ne legge il flusso, si controlla che usi quello che deve usare, si girano
 // le sue richieste di permesso all'utente (hook → socket → approvazioni) e lo si ferma. Le corse vivono solo in memoria.
 import { spawn, type ChildProcess } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -17,6 +17,7 @@ import { HttpError, readRegular, resolveInBrain } from './brain-files.ts'
 import {
   ABBONAMENTO,
   LIMITI,
+  SENZA_SANDBOX_RICHIESTO,
   cartellaDiLavoro,
   controllaAccesso,
   costruisciLancio,
@@ -34,6 +35,7 @@ import {
 } from './lancio.ts'
 import type { OfficeEvent } from './office.ts'
 import { canali, type Canale } from './canale.ts'
+import { leggiModalita } from './modalita.ts'
 import { piattaforma } from './piattaforma.ts'
 import type { Consumi, Storico, VoceStorico } from './storico.ts'
 
@@ -79,6 +81,8 @@ export interface Corsa {
   errore: string
   /** La copia isolata su cui lavora (vedi `copie.ts`); vuoto: lavora nella cartella del progetto. */
   copia: string | null
+  /** I comandi girano nel sandbox. Falso solo su Windows nativo, con il consenso dell'utente: lì vale solo il permesso di ogni comando. */
+  sandbox: boolean
 }
 
 interface Interna {
@@ -200,6 +204,7 @@ const stringa = (body: Record<string, unknown>, campo: string): string | undefin
 
 const CAMPO_STRUMENTO: Record<string, string> = {
   Bash: 'command',
+  PowerShell: 'command',
   Read: 'file_path',
   Edit: 'file_path',
   Write: 'file_path',
@@ -371,6 +376,7 @@ export function createEsecuzione(opz: Opzioni) {
         consumi: c.consuntivo?.consumi ?? null,
         sessione: c.consuntivo?.sessione ?? '',
         copia: v.copia !== null,
+        sandbox: v.sandbox,
       }
       void opz.storico.registra(voce)
     }
@@ -414,7 +420,7 @@ export function createEsecuzione(opz: Opzioni) {
     const daAnthropic = env.ANTHROPIC_BASE_URL === undefined
     if (e.apiKeySource !== fonteChiave) return `Claude Code non usa le credenziali volute (fonte «${redact(testo(e.apiKeySource, 30))}», attesa «${fonteChiave}»)`
     if (e.served_by_anthropic !== undefined && e.served_by_anthropic !== daAnthropic) return 'Claude Code parla con un servizio diverso da quello del profilo'
-    if (e.sandbox_enabled !== true) return 'il sandbox dei comandi non è attivo'
+    if (c.vista.sandbox && e.sandbox_enabled !== true) return 'il sandbox dei comandi non è attivo'
     if (e.permissionMode !== undefined && e.permissionMode !== 'default') return 'Claude Code non chiede i permessi come dovrebbe'
     return undefined
   }
@@ -552,6 +558,9 @@ export function createEsecuzione(opz: Opzioni) {
     if (prompt.length > MAX_PROMPT) throw new HttpError(400, `il testo è troppo lungo (al massimo ${MAX_PROMPT} caratteri)`)
     const progetto = typeof body.progetto === 'string' ? body.progetto : ''
     if (!NOME_PROGETTO.test(progetto) || progetto === '.' || progetto === '..') throw new HttpError(400, 'scegli il progetto in cui lavorare')
+    // Senza sandbox (Windows nativo) si lavora solo con il consenso scritto dall'utente: Linux non passa di qui e il sandbox è sempre obbligatorio.
+    const sandbox = (opz.dove.piattaforma ?? piattaforma).sandboxDisponibile
+    if (!sandbox && !(await leggiModalita(opz.brain)).senzaSandbox) throw new HttpError(409, SENZA_SANDBOX_RICHIESTO)
     const nomeAgente = stringa(body, 'agente')
     if (nomeAgente !== undefined && !NOME.test(nomeAgente)) throw new HttpError(400, 'nome dell’agente non valido')
     const agente = nomeAgente === undefined ? undefined : trovaAgente(nomeAgente)
@@ -615,6 +624,7 @@ export function createEsecuzione(opz: Opzioni) {
           ...(agente === undefined ? {} : { agente }),
           lettura: [note],
           ...(copia === undefined ? {} : { copia: { radice: copia.radice, cartella: copia.cartellaCopia } }),
+          senzaSandbox: !sandbox,
           contesto:
             `Progetto «${progetto}». Le note del progetto (la memoria condivisa) sono in ${note}: leggile quando servono.` +
             (copia === undefined
@@ -650,6 +660,7 @@ export function createEsecuzione(opz: Opzioni) {
           risultato: '',
           errore: '',
           copia: copia?.meta.id ?? null,
+          sandbox,
         },
         accesso,
         figlio,

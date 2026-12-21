@@ -960,6 +960,7 @@ test('ogni corsa finita lascia una riga nel registro: consumi, modello, costo e 
       consumi: { input: 32112, output: 350, cacheLetti: 30000, cacheScritti: 2000 },
       sessione: 'sess-abc',
       copia: false,
+      sandbox: true,
     })
     const testo = fs.readFileSync(m.fileStorico, 'utf8')
     assert.ok(!testo.includes(RISERVATO), 'né la richiesta né il risultato entrano nel registro')

@@ -357,12 +357,23 @@ export interface Corsa {
   errore: string
   /** La copia isolata su cui lavora; vuoto: lavora nella cartella del progetto. */
   copia: string | null
+  /** I comandi girano nel sandbox. Falso solo su Windows, con la modalità senza sandbox. */
+  sandbox: boolean
 }
 export interface Corse {
   abilitato: boolean
   /** Se le corse non sono disponibili, perché. */
   motivo: string
   runs: Corsa[]
+  /** Falso su Windows nativo: lì le corse partono solo con la modalità senza sandbox. */
+  sandboxDisponibile: boolean
+}
+/** La modalità delle corse (`corse.json`); `senzaSandbox` conta solo dove il sandbox non c'è. */
+export interface ModalitaCorse {
+  sandboxDisponibile: boolean
+  senzaSandbox: boolean
+  etag: string
+  avviso?: string
 }
 /** Una copia isolata: i file dell'ultimo commit su cui lavora una corsa, finché non si tengono (un ramo) o si scartano. */
 export interface CopiaIsolata {
@@ -403,6 +414,7 @@ export interface VoceStorico {
   consumi: { input: number; output: number; cacheLetti: number; cacheScritti: number } | null
   sessione: string
   copia: boolean
+  sandbox: boolean
 }
 export interface TotaleStorico {
   corse: number

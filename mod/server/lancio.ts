@@ -7,7 +7,9 @@
 //  - ogni richiesta di permesso va al sito (hook) e senza risposta è negata; Bash gira nel sandbox, senza rete (`strictAllowlist`
 //    con l'elenco vuoto) e legge e scrive solo la cartella del progetto e le sue note (`blockReads/WritesOutsideWorkingDirectories`,
 //    che valgono anche per Read, Write ed Edit); i posti privati restano nascosti anche se capitassero lì;
-//    le impostazioni del progetto (hook, env, MCP) non si caricano.
+//    le impostazioni del progetto (hook, env, MCP) non si caricano;
+//  - su Windows nativo il sandbox non esiste: la corsa parte solo con l'opt-in `senzaSandbox` (vedi `modalita.ts`), senza blocco
+//    `sandbox`, con i percorsi privati negati, e ogni comando, modifica e richiesta web chiede il consenso (`ask` e hook).
 import { execFile } from 'node:child_process'
 import fss from 'node:fs'
 import fs from 'node:fs/promises'
@@ -17,7 +19,7 @@ import path from 'node:path'
 import { MODELLI, isEffort, isModello, type AgenteClaude, type Modello } from '../hooks/agenti.ts'
 import { PIZZAROUTER_URL, SU_PIZZAROUTER } from '../hooks/pizzarouter.ts'
 import { HttpError } from './brain-files.ts'
-import { piattaforma } from './piattaforma.ts'
+import { piattaforma, type Piattaforma } from './piattaforma.ts'
 
 export const ABBONAMENTO = 'abbonamento'
 export const PIZZAROUTER = 'pizzarouter'
@@ -44,6 +46,33 @@ export const HOOK_TIMEOUT_S = 150
 
 /** I soli pezzi dell'ambiente del sito che passano a Claude Code. */
 const AMBIENTE_AMMESSO = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'SHELL'] as const
+/** Su Windows: quello senza cui un programma non parte (cartelle di sistema, del profilo, temporanee) e la posizione di Git Bash, se data. */
+const AMBIENTE_AMMESSO_WINDOWS = [
+  'PATH',
+  'PATHEXT',
+  'SystemRoot',
+  'windir',
+  'SystemDrive',
+  'ComSpec',
+  'TEMP',
+  'TMP',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'USERNAME',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'ProgramW6432',
+  'CommonProgramFiles',
+  'OS',
+  'PROCESSOR_ARCHITECTURE',
+  'LANG',
+  'LC_ALL',
+  'CLAUDE_CODE_GIT_BASH_PATH',
+] as const
 
 /** Dove stanno le cose. Si passa dall'esterno così i test usano cartelle temporanee. */
 export interface Dove {
@@ -56,7 +85,11 @@ export interface Dove {
   runtime: string | undefined
   /** Altri percorsi che il sandbox non deve mostrare (i socket del sito, se stanno fuori da `runtime`). */
   nascosti: string[]
+  /** Sistema su cui gira Claude Code (le prove mettono un Windows finto); assente: quello vero. */
+  piattaforma?: Piattaforma
 }
+
+const piattaformaDi = (dove: Dove): Piattaforma => dove.piattaforma ?? piattaforma
 
 export function dovePredefinito(env: NodeJS.ProcessEnv = process.env): Dove {
   const home = env.HOME || os.homedir()
@@ -152,15 +185,16 @@ export const isProfilo = (value: unknown): value is string =>
 
 /** `abbonamento`, `pizzarouter`, `api:<nome>` o `provider:<nome>`: qualunque altra cosa è un errore, mai un valore di ripiego. */
 export function risolviProfilo(profilo: unknown, dove: Dove): Accesso {
+  const P = piattaformaDi(dove).percorsi
   if (profilo === ABBONAMENTO) {
-    return { profilo, etichetta: 'Piano Pro di Claude', configDir: path.join(dove.configurazioni, ABBONAMENTO), chiave: undefined, fonteChiave: 'none', env: {} }
+    return { profilo, etichetta: 'Piano Pro di Claude', configDir: P.join(dove.configurazioni, ABBONAMENTO), chiave: undefined, fonteChiave: 'none', env: {} }
   }
   if (profilo === PIZZAROUTER) {
     return {
       profilo,
       etichetta: 'PizzaRouter',
-      configDir: path.join(dove.configurazioni, PIZZAROUTER),
-      chiave: path.join(dove.segreti, 'pizzarouter.key'),
+      configDir: P.join(dove.configurazioni, PIZZAROUTER),
+      chiave: P.join(dove.segreti, 'pizzarouter.key'),
       fonteChiave: 'apiKeyHelper',
       env: { ANTHROPIC_BASE_URL: PIZZAROUTER_URL },
     }
@@ -171,8 +205,8 @@ export function risolviProfilo(profilo: unknown, dove: Dove): Accesso {
     return {
       profilo,
       etichetta: provider.etichetta,
-      configDir: path.join(dove.configurazioni, `provider-${generico}`),
-      chiave: path.join(dove.segreti, `provider-${generico}.key`),
+      configDir: P.join(dove.configurazioni, `provider-${generico}`),
+      chiave: P.join(dove.segreti, `provider-${generico}.key`),
       fonteChiave: 'apiKeyHelper',
       env: { ANTHROPIC_BASE_URL: provider.baseUrl },
       modelli: provider.modelli,
@@ -183,8 +217,8 @@ export function risolviProfilo(profilo: unknown, dove: Dove): Accesso {
   return {
     profilo,
     etichetta: `Chiave Anthropic «${api}»`,
-    configDir: path.join(dove.configurazioni, `api-${api}`),
-    chiave: path.join(dove.segreti, `anthropic-${api}.key`),
+    configDir: P.join(dove.configurazioni, `api-${api}`),
+    chiave: P.join(dove.segreti, `anthropic-${api}.key`),
     fonteChiave: 'apiKeyHelper',
     env: {},
   }
@@ -204,13 +238,21 @@ export function modelloPerProfilo(profilo: string | Accesso, alias: string): str
 }
 
 /** L'ambiente del processo: solo la lista bianca, più quello che serve al profilo. Mai niente che parta da ANTHROPIC_, CLAUDE_CODE_ o USE_. */
-export function ambiente(accesso: Accesso, base: NodeJS.ProcessEnv): Record<string, string> {
+export function ambiente(accesso: Accesso, base: NodeJS.ProcessEnv, p: Piattaforma = piattaforma): Record<string, string> {
   const env: Record<string, string> = {}
-  for (const key of AMBIENTE_AMMESSO) {
-    const value = base[key]
-    if (typeof value === 'string' && value !== '') env[key] = value
+  if (p.windows) {
+    // Su Windows i nomi delle variabili non distinguono le maiuscole.
+    for (const key of AMBIENTE_AMMESSO_WINDOWS) {
+      const value = base[Object.keys(base).find(k => k.toLowerCase() === key.toLowerCase()) ?? key]
+      if (typeof value === 'string' && value !== '') env[key] = value
+    }
+  } else {
+    for (const key of AMBIENTE_AMMESSO) {
+      const value = base[key]
+      if (typeof value === 'string' && value !== '') env[key] = value
+    }
+    env.LANG ??= 'C.UTF-8'
   }
-  env.LANG ??= 'C.UTF-8'
   return {
     ...env,
     TERM: 'dumb',
@@ -224,6 +266,23 @@ export function ambiente(accesso: Accesso, base: NodeJS.ProcessEnv): Record<stri
 }
 
 const quota = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+
+/** Il comando da scrivere nel terminale per collegare il piano Pro al sito: da POSIX su Linux, da PowerShell su Windows. */
+const comandoAccesso = (configDir: string, p: Piattaforma) =>
+  p.windows ? `$env:CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "''")}'; claude auth login` : `CLAUDE_CONFIG_DIR=${quota(configDir)} claude auth login`
+
+/**
+ * Il comando di `apiKeyHelper` che stampa la chiave. Linux: `cat` con il percorso tra apici. Windows: Claude Code lo passa a `cmd`,
+ * quindi `type` con il percorso tra virgolette doppie; dentro le virgolette `cmd` rilegge solo `"` e `%`, e per prudenza si rifiuta
+ * ogni carattere che per lui è speciale (`^ & | < > !`), i nomi che Windows non ammette e tutto ciò che non è un percorso con la lettera dell'unità.
+ */
+function comandoChiave(file: string, p: Piattaforma): string {
+  if (!p.windows) return `cat ${quota(file)}`
+  if (!/^[A-Za-z]:\\[^"%^&|<>!*?:\u0000-\u001f]+$/.test(file) || file.endsWith('\\') || file.endsWith(' ') || file.endsWith('.')) {
+    throw new HttpError(409, `il file della chiave (${file}) ha un percorso che non si può dare a «cmd» in sicurezza: serve una cartella sotto una lettera di unità, senza " % ^ & | < > ! * ? :`)
+  }
+  return `type "${file}"`
+}
 
 /** Cartelle che un agente non deve né leggere né modificare: i segreti, le configurazioni con i login, le chiavi dei servizi, le conversazioni passate. */
 const CARTELLE_PRIVATE = [
@@ -266,13 +325,77 @@ const FILE_PRIVATI = [
   '.python_history',
 ]
 
-/** I percorsi privati, assoluti. Sono quelli che il sandbox nasconde a Bash. */
+/**
+ * Solo Windows: i posti con login, chiavi e profili dei browser dentro `%APPDATA%` e `%LOCALAPPDATA%`. Non si nasconde tutta `AppData`:
+ * le copie isolate stanno in `%LOCALAPPDATA%\autostrada\worktrees` e la corsa deve poterci lavorare.
+ */
+const PRIVATI_WINDOWS_CONFIG = ['gcloud', 'GitHub CLI', 'Mozilla', 'Claude', 'Docker', 'Microsoft/Credentials', 'Microsoft/Protect', 'Microsoft/Vault', 'Microsoft/Crypto']
+const PRIVATI_WINDOWS_DATI = ['Google/Chrome', 'Microsoft/Edge', 'BraveSoftware', 'Mozilla', 'Docker', 'Claude', 'Microsoft/Credentials', 'Microsoft/Vault']
+/** Solo Windows, senza sandbox: posti che una corsa non deve modificare nemmeno con il tuo consenso, perché cambiano cosa parte da solo (impostazioni e agenti di Claude, profili della shell, avvio automatico). */
+const SCRITTURA_NEGATA_WINDOWS_HOME = ['.claude/settings.json', '.claude/settings.local.json', '.claude/agents', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.gitconfig', 'Documents/PowerShell', 'Documents/WindowsPowerShell']
+const SCRITTURA_NEGATA_WINDOWS_CONFIG = ['Microsoft/Windows/Start Menu/Programs/Startup']
+/** Solo Windows, senza sandbox: le impostazioni di Claude possono avere chiavi nel blocco `env`, e nessun confine le nasconde: non si leggono. */
+const LETTURA_NEGATA_WINDOWS_HOME = ['.claude/settings.json', '.claude/settings.local.json']
+
+/** I percorsi privati, assoluti. Sono quelli che il sandbox nasconde a Bash (e che, senza sandbox, le regole di permesso negano). */
 export function percorsiPrivati(dove: Dove): string[] {
-  const dentro = [...CARTELLE_PRIVATE, ...FILE_PRIVATI].map(p => path.join(dove.home, p))
+  const p = piattaformaDi(dove)
+  const dentro = [...CARTELLE_PRIVATE, ...FILE_PRIVATI].map(voce => p.percorsi.join(dove.home, voce))
   const extra = [dove.segreti, dove.configurazioni, ...dove.nascosti]
-  if (dove.runtime !== undefined) extra.push(dove.runtime)
+  if (p.windows) {
+    dentro.push(...PRIVATI_WINDOWS_CONFIG.map(voce => p.percorsi.join(p.cartelle.config(dove.home), voce)))
+    dentro.push(...PRIVATI_WINDOWS_DATI.map(voce => p.percorsi.join(p.cartelle.dati(dove.home), voce)))
+    extra.push(dove.runtime ?? p.cartelle.runtime())
+  } else if (dove.runtime !== undefined) extra.push(dove.runtime)
   return [...new Set([...dentro, ...extra])]
 }
+
+/** Solo Windows: i percorsi che non si leggono oltre ai privati. */
+function lettureNegate(dove: Dove): string[] {
+  const p = piattaformaDi(dove)
+  return LETTURA_NEGATA_WINDOWS_HOME.map(voce => p.percorsi.join(dove.home, voce))
+}
+
+/** Solo Windows: i percorsi che non si modificano. */
+function scritturaNegata(dove: Dove): string[] {
+  const p = piattaformaDi(dove)
+  return [
+    ...SCRITTURA_NEGATA_WINDOWS_HOME.map(voce => p.percorsi.join(dove.home, voce)),
+    ...SCRITTURA_NEGATA_WINDOWS_CONFIG.map(voce => p.percorsi.join(p.cartelle.config(dove.home), voce)),
+  ]
+}
+
+/**
+ * Un percorso assoluto nella forma delle regole di Claude Code: `Read(/${percorso})` vale come `//percorso` (assoluto). Su Windows
+ * Claude Code porta i percorsi in forma POSIX prima del confronto (`C:\Users\a` diventa `/c/Users/a`), quindi si scrive `//c/Users/a`.
+ * Non verificato su un Windows vero: vale quello che dice la documentazione di Claude Code.
+ */
+function perRegola(percorso: string, p: Piattaforma): string {
+  if (!p.windows) return percorso
+  const unita = /^([A-Za-z]):[\\/]*(.*)$/.exec(percorso)
+  const resto = (unita === null ? percorso : (unita[2] ?? '')).replaceAll('\\', '/').replace(/\/+$/, '')
+  return unita === null ? resto : `/${(unita[1] ?? '').toLowerCase()}${resto === '' ? '' : `/${resto}`}`
+}
+
+/**
+ * Per le regole `Bash` e `PowerShell` (che guardano il testo del comando, non il percorso) un percorso diventa un frammento con `*`
+ * al posto dei separatori: `.config\opencode\secrets` e `.config/opencode/secrets` danno `*.config*opencode*secrets*`. È una rete in più,
+ * non un confine: chi scrive il comando in un altro modo la aggira, ed è per questo che ogni comando chiede comunque il consenso.
+ */
+function frammentoComando(percorso: string, dove: Dove): string | undefined {
+  const p = piattaformaDi(dove)
+  const relativo = p.dentroA(dove.home, percorso) ? p.percorsi.relative(dove.home, percorso) : percorso
+  const pezzi = relativo.split(/[\\/]+/).filter(x => x !== '' && !/^[A-Za-z]:$/.test(x))
+  const coda = p.dentroA(dove.home, percorso) ? pezzi : pezzi.slice(-2)
+  const frammento = coda.map(x => (/^[\w .-]+$/.test(x) ? x : '')).join('*')
+  // Un frammento senza lettere (`*`) negherebbe ogni comando.
+  return /[\w]/.test(frammento) ? `*${frammento}*`.replace(/\*{2,}/g, '*') : undefined
+}
+
+/** Senza sandbox ogni cosa che può fare danno chiede il consenso (la regola `ask` precede qualunque `allow`): comandi, modifiche, rete. */
+const CHIEDI_SEMPRE = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch']
+
+export const SENZA_SANDBOX_RICHIESTO = 'su Windows le corse richiedono la modalità senza sandbox (Corse → impostazioni) oppure WSL2'
 
 export const dentroA = (figlio: string, padre: string) => piattaforma.dentroA(padre, figlio)
 
@@ -310,56 +433,91 @@ export interface CopiaAperta {
 
 /**
  * Le regole del sandbox e `GIT_CEILING_DIRECTORIES` valgono per percorsi assoluti, con la copia dentro la radice.
- * I due punti dividono l'elenco delle cartelle limite di git: con quelli nel nome git non si fermerebbe alla radice.
+ * Il divisore dell'elenco delle cartelle limite di git (i due punti, o il punto e virgola su Windows) nel nome le farebbe leggere male:
+ * git non si fermerebbe alla radice.
  */
-function controllaCopia({ radice, cartella }: CopiaAperta): void {
-  if (!path.isAbsolute(radice) || !path.isAbsolute(cartella) || cartella === radice || !dentroA(cartella, radice)) {
+function controllaCopia({ radice, cartella }: CopiaAperta, p: Piattaforma): void {
+  if (!p.percorsi.isAbsolute(radice) || !p.percorsi.isAbsolute(cartella) || cartella === radice || !p.dentroA(radice, cartella)) {
     throw new HttpError(500, 'la copia isolata non è dentro la cartella delle copie')
   }
-  if (radice.includes(':')) throw new HttpError(500, 'la cartella delle copie isolate ha un «:» nel nome: cambia AUTOSTRADA_WORKTREES')
+  // Su Windows l'elenco si divide con `;` e i due punti stanno già dopo la lettera dell'unità.
+  const divisore = p.windows ? ';' : ':'
+  if (radice.includes(divisore)) throw new HttpError(500, `la cartella delle copie isolate ha un «${divisore}» nel nome: cambia AUTOSTRADA_WORKTREES`)
 }
 
 /**
  * Le impostazioni passate con `--settings`: permessi, sandbox, l'hook delle approvazioni e, se serve, la chiave.
  * `lettura`: cartelle in più che si leggono senza chiedere. `copia`: le altre copie isolate (e le loro schede) non si vedono.
+ * `senzaSandbox`: il consenso dell'utente a lavorare senza sandbox; conta solo dove il sandbox non esiste (Windows nativo), e lì senza di
+ * esso non si genera niente. Dove il sandbox c'è (Linux) è sempre acceso, qualunque cosa si passi.
  */
-export function impostazioni(accesso: Accesso, dove: Dove, hook: Hook, lettura: readonly string[] = [], copia?: CopiaAperta): Record<string, unknown> {
-  if (copia !== undefined) controllaCopia(copia)
-  const privati = percorsiPrivati(dove)
-  const regole = (tool: string) => privati.flatMap(p => [`${tool}(/${p})`, `${tool}(/${p}/**)`])
+export function impostazioni(accesso: Accesso, dove: Dove, hook: Hook, lettura: readonly string[] = [], copia?: CopiaAperta, senzaSandbox = false): Record<string, unknown> {
+  const p = piattaformaDi(dove)
+  if (copia !== undefined) controllaCopia(copia, p)
+  if (!p.sandboxDisponibile && !senzaSandbox) throw new HttpError(409, SENZA_SANDBOX_RICHIESTO)
+  // Il file del token (se il canale lo vuole) non si legge nemmeno dove la corsa potrebbe provarci: su Windows non c'è sandbox che lo nasconda.
+  const privati = p.sandboxDisponibile || hook.tokenFile === undefined ? percorsiPrivati(dove) : [...new Set([...percorsiPrivati(dove), hook.tokenFile])]
+  const regole = (tool: string, percorsi: readonly string[] = privati) => percorsi.flatMap(x => [`${tool}(/${perRegola(x, p)})`, `${tool}(/${perRegola(x, p)}/**)`])
+  const hooks = {
+    PermissionRequest: [
+      {
+        matcher: '*',
+        hooks: [
+          {
+            type: 'command',
+            command: hook.node,
+            args: [hook.script, '--socket', hook.socket, '--run', hook.run, '--wait', String(HOOK_ATTESA_MS), ...(hook.tokenFile === undefined ? [] : ['--token-file', hook.tokenFile])],
+            timeout: HOOK_TIMEOUT_S,
+            onFailure: 'block',
+          },
+        ],
+      },
+    ],
+  }
+  const apiKeyHelper = accesso.chiave === undefined ? {} : { apiKeyHelper: comandoChiave(accesso.chiave, p) }
+  if (p.sandboxDisponibile) {
+    return {
+      ...apiKeyHelper,
+      permissions: {
+        defaultMode: 'default',
+        blockReadsOutsideWorkingDirectories: true,
+        blockWritesOutsideWorkingDirectories: true,
+        additionalDirectories: [...lettura],
+        deny: [...regole('Read'), ...regole('Edit'), 'Read(**/.env)', 'Read(**/.env.*)'],
+      },
+      sandbox: {
+        enabled: true,
+        failIfUnavailable: true,
+        allowUnsandboxedCommands: false,
+        autoAllowBashIfSandboxed: false,
+        network: { strictAllowlist: true },
+        filesystem: copia === undefined ? { denyRead: privati } : { denyRead: [...privati, copia.radice], allowRead: [copia.cartella] },
+      },
+      hooks,
+    }
+  }
+  // Senza sandbox niente confina i comandi: i percorsi privati si negano a ogni strumento (una regola `Bash` negata spegnerebbe
+  // `PowerShell` con Git Bash installato, quindi le due vanno in coppia) e tutto il resto chiede il consenso.
+  const frammenti = [...new Set(privati.flatMap(x => frammentoComando(x, dove) ?? []))]
   return {
-    ...(accesso.chiave === undefined ? {} : { apiKeyHelper: `cat ${quota(accesso.chiave)}` }),
+    ...apiKeyHelper,
     permissions: {
       defaultMode: 'default',
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       additionalDirectories: [...lettura],
-      deny: [...regole('Read'), ...regole('Edit'), 'Read(**/.env)', 'Read(**/.env.*)'],
-    },
-    sandbox: {
-      enabled: true,
-      failIfUnavailable: true,
-      allowUnsandboxedCommands: false,
-      autoAllowBashIfSandboxed: false,
-      network: { strictAllowlist: true },
-      filesystem: copia === undefined ? { denyRead: privati } : { denyRead: [...privati, copia.radice], allowRead: [copia.cartella] },
-    },
-    hooks: {
-      PermissionRequest: [
-        {
-          matcher: '*',
-          hooks: [
-            {
-              type: 'command',
-              command: hook.node,
-              args: [hook.script, '--socket', hook.socket, '--run', hook.run, '--wait', String(HOOK_ATTESA_MS), ...(hook.tokenFile === undefined ? [] : ['--token-file', hook.tokenFile])],
-              timeout: HOOK_TIMEOUT_S,
-              onFailure: 'block',
-            },
-          ],
-        },
+      deny: [
+        ...regole('Read'),
+        ...regole('Read', lettureNegate(dove)),
+        ...regole('Edit'),
+        ...regole('Edit', scritturaNegata(dove)),
+        ...frammenti.flatMap(f => [`Bash(${f})`, `PowerShell(${f})`]),
+        'Read(**/.env)',
+        'Read(**/.env.*)',
       ],
+      ask: CHIEDI_SEMPRE,
     },
+    hooks,
   }
 }
 
@@ -378,6 +536,8 @@ export interface Richiesta {
   contesto?: string
   /** Se la corsa lavora su una copia isolata. */
   copia?: CopiaAperta
+  /** Il consenso a lavorare senza sandbox (vedi `modalita.ts`): serve dove il sandbox non esiste, altrove non conta. */
+  senzaSandbox?: boolean
 }
 
 export interface Lancio {
@@ -418,7 +578,7 @@ export function costruisciLancio(richiesta: Richiesta, dove: Dove, hook: Hook, b
     '--setting-sources',
     'user',
     '--settings',
-    JSON.stringify(impostazioni(accesso, dove, hook, richiesta.lettura, richiesta.copia)),
+    JSON.stringify(impostazioni(accesso, dove, hook, richiesta.lettura, richiesta.copia, richiesta.senzaSandbox)),
     '--strict-mcp-config',
     '--no-session-persistence',
   ]
@@ -437,7 +597,7 @@ export function costruisciLancio(richiesta: Richiesta, dove: Dove, hook: Hook, b
     }
     argv.push('--agents', JSON.stringify({ [agente.name]: definizione }), '--agent', agente.name)
   }
-  const env = ambiente(accesso, base)
+  const env = ambiente(accesso, base, piattaformaDi(dove))
   // Senza questo git, cercando un repo nelle cartelle sopra la copia, potrebbe trovare quello di chi ha la casa sotto git.
   if (richiesta.copia !== undefined) env.GIT_CEILING_DIRECTORIES = richiesta.copia.radice
   return { argv, env }
@@ -471,13 +631,13 @@ export const eseguiVero: Esegui = (file, args, env) =>
   })
 
 /** Il file della chiave è tuo, normale e privato (600)? Non lo legge: guarda solo i suoi attributi. */
-async function controllaChiave(file: string): Promise<string | undefined> {
+async function controllaChiave(file: string, p: Piattaforma): Promise<string | undefined> {
   const info = await fs.lstat(file).catch(() => undefined)
   if (info === undefined) return `manca il file ${file}`
   if (!info.isFile()) return `${file} non è un file normale`
-  const problema = await piattaforma.verificaPrivato(file, info)
+  const problema = await p.verificaPrivato(file, info)
   if (problema === 'non-tuo') return `${file} non è tuo`
-  if (problema === 'esposto') return `${file} è leggibile da altri: ${piattaforma.rimedioPrivato(file)}`
+  if (problema === 'esposto') return `${file} è leggibile da altri: ${p.rimedioPrivato(file)}`
   if (problema === 'non-verificabile') return `non riesco a controllare i permessi di ${file}`
   if (info.size === 0 || info.size > 4096) return `${file} è vuoto o troppo grande`
   return undefined
@@ -505,12 +665,12 @@ export async function statoProfilo(profilo: string, dove: Dove, { claude, base, 
   }
   const visto = (stato: StatoProfilo, dettaglio: string, comando?: string): ProfiloVisto => ({ profilo, etichetta: accesso.etichetta, stato, dettaglio, ...(comando === undefined ? {} : { comando }) })
   if (accesso.chiave !== undefined) {
-    const problema = await controllaChiave(accesso.chiave)
+    const problema = await controllaChiave(accesso.chiave, piattaformaDi(dove))
     return problema === undefined ? visto('pronto', 'chiave trovata') : visto('da-collegare', problema)
   }
-  const accedi = `CLAUDE_CONFIG_DIR=${quota(accesso.configDir)} claude auth login`
+  const accedi = comandoAccesso(accesso.configDir, piattaformaDi(dove))
   if (!(await fs.stat(accesso.configDir).catch(() => undefined))?.isDirectory()) return visto('da-collegare', 'accesso non ancora fatto per il sito', accedi)
-  const { stdout } = await esegui(claude, ['auth', 'status'], ambiente(accesso, base))
+  const { stdout } = await esegui(claude, ['auth', 'status'], ambiente(accesso, base, piattaformaDi(dove)))
   let info: unknown
   try {
     info = JSON.parse(stdout)

@@ -32,6 +32,7 @@ const voce = (extra = {}) => ({
   consumi: { input: 1000, output: 50, cacheLetti: 700, cacheScritti: 200 },
   sessione: 'sess-1',
   copia: false,
+  sandbox: true,
   ...extra,
 })
 const righe = file => fs.readFileSync(file, 'utf8').split('\n').filter(r => r !== '')

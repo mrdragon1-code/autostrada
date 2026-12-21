@@ -101,6 +101,7 @@ export function StoricoCorse({ etichetta }: { etichetta: (profilo: string) => st
                       <td>
                         {v.progetto}
                         {v.copia && <span className="meta"> · copia isolata</span>}
+                        {!v.sandbox && <span className="meta"> · senza sandbox</span>}
                       </td>
                       <td>{etichetta(v.profilo)}</td>
                       <td>

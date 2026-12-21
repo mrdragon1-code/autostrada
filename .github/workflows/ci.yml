@@ -33,6 +33,9 @@ jobs:
         shell: bash
         continue-on-error: ${{ runner.os == 'Windows' }}
         run: node --test "test/*.test.mjs" > test-out.txt 2>&1
+      - name: Diagnosi
+        if: always() && runner.os == 'Linux'
+        run: node scripts/diagnosi.mjs
       - name: Riassunto dei test falliti
         if: always()
         shell: bash

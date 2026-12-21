@@ -3,3 +3,10 @@ node_modules/
 mod/.claude-plugin/types/
 test-results/
 playwright-report/
+.env
+.env.*
+*.key
+*.pem
+.storico/
+.eventi/
+.cestino/

@@ -80,7 +80,28 @@ Poi si chiude del tutto l'app e la si riapre. La voce punta a questo file: se la
 - **I collegamenti** (`cervello_collegate`): per una nota dà le note vicine con il motivo e le sessioni di Code in cui è nata (`originSessionId`), è stata scritta o è stata letta. Le sessioni si leggono a pezzi, solo ciò che è nuovo, in `<cervello>/sistema/sessioni.json` (600, derivato: si cancella e si rifà; una chat cancellata sparisce anche da lì): per ognuna id, cartella, date, titolo oscurato e percorsi delle note e dei file del progetto toccati; mai testo di chat, input o risultati degli strumenti. La prima volta, con centinaia di MB di chat, l'indice si completa in più chiamate, dalle sessioni più recenti. Lo strumento non modifica note né chat, ma scrive quel file, perciò non è segnato «sola lettura».
 - **Il diario delle conversazioni** (`diario_salva`): un riassunto per conversazione in `<cervello>/chat/`, che la Chat riscrive man mano (max 4000 caratteri, segreti riconoscibili oscurati). Non entra da solo nei prompt e non compare nel sito: Claude Code lo cerca quando richiami una chat. Perché la Chat lo tenga, aggiungi alle preferenze personali di Claude: «Tieni il diario delle nostre conversazioni con diario_salva (autostrada-chat): salvalo quando emerge qualcosa da ricordare e aggiornalo quando c'è qualcosa di nuovo. Se lo strumento non c'è, ignora.» Il «consenti sempre» va bene su `diario_salva`, che scrive solo lì.
 - Claude Code vede delle chat solo ciò che la Chat salva, come riassunto: non il testo intero, e la Chat può dimenticarsi di farlo. Le chat di claude.ai nel browser e sul telefono non passano da qui.
+- **Codex, Antigravity e Gemini CLI** usano lo stesso server (senza il diario): `--installa --target codex|antigravity|gemini-cli --istruzioni`, o `./install.sh --con-codex` e simili. Vedi [Altri agenti](#altri-agenti-codex-antigravity-gemini-cli-e-hcom).
 - Una nota salvata dalla Chat finisce nei prompt di Code: l'avviso riduce il rischio di testo ostile copiato da una pagina web, non lo toglie. Conviene lasciare la conferma su `nota_salva`.
+
+## Altri agenti: Codex, Antigravity, Gemini CLI e hcom
+
+Lo stesso server MCP si può registrare in **OpenAI Codex**, **Google Antigravity** (`agy`) e **Gemini CLI**, perché leggano e (su tua richiesta) scrivano nel cervello:
+
+```
+node mod/server/chat-mcp.ts --installa --target codex --istruzioni --simula   # mostra cosa scriverebbe
+node mod/server/chat-mcp.ts --installa --target codex --istruzioni            # lo scrive (copia di sicurezza .autostrada-<data>.bak)
+node mod/server/chat-mcp.ts --controlla                                       # sola lettura: cosa c'è e cosa funziona
+node mod/server/chat-mcp.ts --installa --target codex --istruzioni --rimuovi  # toglie solo ciò che è nostro
+```
+
+Con l'installer: `./install.sh --con-codex --con-antigravity --con-gemini-cli`, `./install.sh --controlla` (su Windows `-ConCodex`, `-ConAntigravity`, `-ConGeminiCli`, `-Controlla`). Non sono mai attive di default.
+
+- **Cosa scrive**: per Codex un blocco tra `# >>> autostrada >>>` e `# <<< autostrada <<<` in `~/.codex/config.toml` (o `$CODEX_HOME`) e uno in `AGENTS.md`; per Antigravity la voce in `~/.gemini/config/mcp_config.json`; per Gemini CLI la voce in `~/.gemini/settings.json`; per entrambi un blocco `<!-- autostrada:inizio -->` in `~/.gemini/GEMINI.md` (lo stesso file: toglierlo per uno lo toglie anche all'altro). Il resto dei file non si tocca; un file che non si capisce, un collegamento simbolico o uno che supererebbe il limite di dimensione delle istruzioni (32 KiB Codex, 24 KB Antigravity) si rifiuta senza scrivere.
+- **Cosa vedono**: gli stessi strumenti della Chat, **senza `diario_salva`** (il diario è della Chat). Codex chiede conferma per gli strumenti che scrivono (`nota_salva`). Le note salvate portano l'avviso «Da Codex, non verificata».
+- **Chiavi**: nei file va solo `AUTOSTRADA_CLIENT` (e `AUTOSTRADA_BRAIN`/`AUTOSTRADA_CLAUDE` se le hai impostate); mai chiavi API.
+- **hcom** (comunicazione tra agenti Claude, Codex e Gemini/Antigravity) non è incluso né installato: vedi [docs/HCOM.md](docs/HCOM.md).
+
+**Stato**: su Linux, con Codex 0.179.0 e `agy` 1.6.0 veri, i due programmi leggono la registrazione (`codex mcp get`, `agy mcp list`) e il server risponde all'handshake. **Non è verificato** che un modello li chiami in una sessione vera, né nulla su Windows (percorsi di Codex e Antigravity, `$CODEX_HOME`), né Gemini CLI. Se lo provi, segnala l'esito.
 
 ## Limiti
 

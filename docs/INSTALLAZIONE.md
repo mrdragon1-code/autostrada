@@ -100,6 +100,12 @@ CLAUDE_CONFIG_DIR=~/.config/autostrada/claude/abbonamento claude auth login
 
 Le chiavi API (`api:<nome>`, `pizzarouter`, `provider:<nome>`) si mettono in `~/.config/opencode/secrets/` con permessi 600: vedi *Corse* nel README. Mai nel repository.
 
+## Facoltativo: Codex, Antigravity, Gemini CLI, hcom
+
+- **Codex / Antigravity / Gemini CLI**: `./install.sh --con-codex --con-antigravity --con-gemini-cli` (Windows: `-ConCodex -ConAntigravity -ConGeminiCli`). Scrive nei loro file di configurazione, con copia di sicurezza, solo ciò che è nostro; la cartella del programma deve esistere già (avvialo prima una volta). Prima di scrivere si può provare con `node mod/server/chat-mcp.ts --installa --target codex --istruzioni --simula`; `./install.sh --controlla` (Windows: `-Controlla`) verifica senza scrivere. Per toglierlo: la stessa opzione insieme a `--disinstalla`.
+- **hcom**: non lo installa autostrada: guarda [HCOM.md](HCOM.md).
+- Non verificato su Windows con i programmi veri.
+
 ## Facoltativo: opencode, OpenClaw, Obsidian
 
 - **opencode**: registra la cartella `opencode/` in `plugins` di `opencode.json` (e, per aprire il sito dalla TUI, in `cli.json`): vedi la sezione *opencode* del README.

@@ -9,6 +9,8 @@ BIN="$HOME/.local/bin"
 UNITA="$HOME/.config/systemd/user/autostrada-sito.service"
 SERVIZIO=1
 CHAT=0
+AGENTI=()
+CONTROLLA=0
 DISINSTALLA=0
 PROGETTI=()
 
@@ -18,6 +20,10 @@ Uso: ./install.sh [opzioni]
 
   --senza-servizio   non installa il sito sempre acceso (systemd --user); il sito parte da /cervello in Claude Code
   --con-chat         registra anche il server MCP per la Chat di Claude Desktop (claude_desktop_config.json, con copia di sicurezza)
+  --con-codex        registra il cervello anche in OpenAI Codex (~/.codex/config.toml e AGENTS.md, con copia di sicurezza)
+  --con-antigravity  registra il cervello anche in Google Antigravity (~/.gemini/config/mcp_config.json e GEMINI.md)
+  --con-gemini-cli   registra il cervello anche in Gemini CLI (~/.gemini/settings.json e GEMINI.md)
+  --controlla        verifica Codex, Antigravity, Gemini CLI e hcom (sola lettura) ed esce; non installa niente
   --progetti DIR     cartella dei tuoi progetti dove le corse del sito possono scrivere (si ripete; predefinita: ~/progetti)
   --disinstalla      toglie plugin, servizio e comando; il cervello (le tue note) non si tocca mai
   -h, --aiuto        questo testo
@@ -31,6 +37,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --senza-servizio) SERVIZIO=0 ;;
     --con-chat) CHAT=1 ;;
+    --con-codex) AGENTI+=(codex) ;;
+    --con-antigravity) AGENTI+=(antigravity) ;;
+    --con-gemini-cli) AGENTI+=(gemini-cli) ;;
+    --controlla) CONTROLLA=1 ;;
     --progetti) [ $# -ge 2 ] || manca "il valore di --progetti" "Esempio: --progetti ~/lavoro"; PROGETTI+=("$2"); shift ;;
     --disinstalla) DISINSTALLA=1 ;;
     -h|--aiuto|--help) uso; exit 0 ;;
@@ -38,6 +48,11 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$CONTROLLA" = 1 ]; then
+  command -v node >/dev/null || manca "node" "Serve Node 24 o più recente (https://nodejs.org)."
+  exec node "$QUI/mod/server/chat-mcp.ts" --controlla
+fi
 
 if [ "$DISINSTALLA" = 1 ]; then
   dire "Disinstallo autostrada (il cervello in $CERVELLO resta)"
@@ -50,7 +65,11 @@ if [ "$DISINSTALLA" = 1 ]; then
     claude plugin uninstall autostrada@autostrada 2>/dev/null || true
     claude plugin marketplace remove autostrada 2>/dev/null || true
   fi
-  echo "Fatto. La voce autostrada-chat di Claude Desktop, se c'è, si toglie a mano da mcpServers."
+  if command -v node >/dev/null; then
+    [ "$CHAT" = 1 ] && node "$QUI/mod/server/chat-mcp.ts" --installa --rimuovi
+    for a in "${AGENTI[@]+"${AGENTI[@]}"}"; do node "$QUI/mod/server/chat-mcp.ts" --installa --target "$a" --istruzioni --rimuovi; done
+  fi
+  echo "Fatto. Le registrazioni in Claude Desktop, Codex, Antigravity e Gemini CLI si tolgono con --con-chat / --con-codex / --con-antigravity / --con-gemini-cli insieme a --disinstalla."
   exit 0
 fi
 
@@ -111,6 +130,12 @@ if [ "$CHAT" = 1 ]; then
   node "$QUI/mod/server/chat-mcp.ts" --installa
   echo "Chiudi del tutto Claude Desktop e riaprilo."
 fi
+
+for a in "${AGENTI[@]+"${AGENTI[@]}"}"; do
+  dire "Agente: $a"
+  node "$QUI/mod/server/chat-mcp.ts" --installa --target "$a" --istruzioni
+done
+if [ "${#AGENTI[@]}" -gt 0 ]; then echo "Per controllare: ./install.sh --controlla"; fi
 
 cat <<FINE
 

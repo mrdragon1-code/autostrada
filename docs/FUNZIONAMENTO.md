@@ -24,7 +24,7 @@ Questo documento spiega le parti e come parlano tra loro. Per i dettagli di ogni
 2. **La mod** (`mod/hooks`, plugin di Claude Code). Gira dentro Claude Code: ricopia la memoria, aggiunge le note al prompt, salva i piani.
 3. **Il sito** (`mod/server` + `web`). Un server Node senza dipendenze, solo su `127.0.0.1`, con un'interfaccia React compilata in `mod/server/ui`.
 
-I plugin `opencode/` e `openclaw/` sono osservatori: portano il cervello in opencode e mandano gli eventi all'Ufficio. L'MCP `mod/server/chat-mcp.ts` collega la Chat di Claude Desktop.
+I plugin `opencode/` e `openclaw/` sono osservatori: portano il cervello in opencode e mandano gli eventi all'Ufficio. L'MCP `mod/server/chat-mcp.ts` collega la Chat di Claude Desktop e, con `--target`, Codex, Antigravity e Gemini CLI (`integrazioni.ts` scrive nei loro file solo un blocco nostro, con copia di sicurezza; `AUTOSTRADA_CLIENT` dice al server chi lo ha avviato e toglie `diario_salva` agli agenti di codice).
 
 ## Il cervello
 

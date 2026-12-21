@@ -7,6 +7,10 @@
 param(
   [switch]$SenzaAvvio,
   [switch]$ConChat,
+  [switch]$ConCodex,
+  [switch]$ConAntigravity,
+  [switch]$ConGeminiCli,
+  [switch]$Controlla,
   [switch]$AggiungiAlPath,
   [switch]$Ferma,
   [switch]$Disinstalla,
@@ -27,6 +31,10 @@ Uso: .\install.ps1 [opzioni]
   -SenzaAvvio       non avvia il sito al login ne' ora; il sito parte da /cervello in Claude Code
   -AggiungiAlPath   aggiunge %USERPROFILE%\.local\bin al PATH dell'utente (mai a quello di sistema)
   -ConChat          registra anche il server MCP per la Chat di Claude Desktop (con copia di sicurezza della configurazione)
+  -ConCodex         registra il cervello anche in OpenAI Codex (config.toml e AGENTS.md in %USERPROFILE%\.codex, con copia di sicurezza)
+  -ConAntigravity   registra il cervello anche in Google Antigravity (%USERPROFILE%\.gemini\config\mcp_config.json e GEMINI.md)
+  -ConGeminiCli     registra il cervello anche in Gemini CLI (%USERPROFILE%\.gemini\settings.json e GEMINI.md)
+  -Controlla        verifica Codex, Antigravity, Gemini CLI e hcom (sola lettura) ed esce; non installa niente
   -Ferma            ferma il sito acceso da solo (porta 47400) ed esce; rilanciando l'installer riparte
   -Disinstalla      toglie avvio al login, comando autostrada-sito, sito acceso e plugin; il cervello (le tue note) non si tocca mai
   -Aiuto            questo testo
@@ -117,6 +125,18 @@ if ($Ferma) {
   exit 0
 }
 
+$agenti = @()
+if ($ConCodex) { $agenti += 'codex' }
+if ($ConAntigravity) { $agenti += 'antigravity' }
+if ($ConGeminiCli) { $agenti += 'gemini-cli' }
+$chatMcp = Join-Path $qui 'mod\server\chat-mcp.ts'
+
+if ($Controlla) {
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Manca 'node' 'Serve Node 24 o piu'' recente (https://nodejs.org).' }
+  & node $chatMcp --controlla
+  exit $LASTEXITCODE
+}
+
 if ($Disinstalla) {
   Dire "Disinstallo autostrada (il cervello in $cervello resta)"
   [void](FermaSito)
@@ -127,7 +147,11 @@ if ($Disinstalla) {
     UltimaRiga (Esegui 'claude' @('plugin', 'marketplace', 'remove', 'autostrada'))
   }
   Write-Host 'Fatto. Se avevi aggiunto la cartella .local\bin al PATH, toglila da "Modifica le variabili d''ambiente per l''account".'
-  Write-Host 'La voce autostrada-chat di Claude Desktop, se c''e'', si toglie a mano da mcpServers.'
+  if (Get-Command node -ErrorAction SilentlyContinue) {
+    if ($ConChat) { & node $chatMcp --installa --rimuovi }
+    foreach ($a in $agenti) { & node $chatMcp --installa --target $a --istruzioni --rimuovi }
+  }
+  Write-Host 'Le registrazioni in Claude Desktop, Codex, Antigravity e Gemini CLI si tolgono con -ConChat / -ConCodex / -ConAntigravity / -ConGeminiCli insieme a -Disinstalla.'
   exit 0
 }
 
@@ -252,6 +276,13 @@ if ($ConChat) {
   if ($LASTEXITCODE -ne 0) { Manca 'una registrazione della Chat riuscita' 'Guarda l''errore qui sopra.' }
   Write-Host 'Chiudi del tutto Claude Desktop e riaprilo.'
 }
+
+foreach ($a in $agenti) {
+  Dire "Agente: $a"
+  & node $chatMcp --installa --target $a --istruzioni
+  if ($LASTEXITCODE -ne 0) { Manca "una registrazione in $a riuscita" 'Guarda l''errore qui sopra.' }
+}
+if ($agenti.Count -gt 0) { Write-Host 'Per controllare: .\install.ps1 -Controlla' }
 
 @"
 

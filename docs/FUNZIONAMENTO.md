@@ -70,7 +70,7 @@ Il sito ascolta solo su `127.0.0.1`. Si entra con un link monouso (5 minuti) che
 
 ### Pagine
 
-Panoramica, Progetti (schede, Controlli, Correzione degli errori), Note, Grafo, Biblioteca (scaffali delle note di Obsidian), Prompt di sistema, Agenti e **Ufficio** (una scrivania per agente, da Claude Code, opencode o OpenClaw), Corse (storico e costi, copie isolate), Approvazioni, Salute (regole di rilevamento), Skill, MCP, Idee.
+Panoramica, Progetti (schede, Controlli, Correzione degli errori, Piano dei compiti), Note, Grafo, Biblioteca (scaffali delle note di Obsidian), Prompt di sistema, Agenti e **Ufficio** (una scrivania per agente, da Claude Code, opencode o OpenClaw), Corse (storico e costi, copie isolate), Approvazioni, Salute (regole di rilevamento), Skill, MCP, Idee.
 
 ### Corse: Claude Code lanciato dal sito
 
@@ -83,6 +83,7 @@ Panoramica, Progetti (schede, Controlli, Correzione degli errori), Note, Grafo, 
 3. **Consenti e applica** cambia solo una voce (turni, spesa o ragionamento), calcolata dal server, annullabile.
 4. I **Controlli** (`test`, `typecheck`, `lint` dal `package.json`) li esegue l'agente `verificatore`, senza permessi di scrittura. L'esito che non si può provare vale «non verificato», mai «ok».
 5. La **Correzione degli errori** fa lavorare il `correttore` in una copia isolata e il `verificatore` la ricontrolla, fino a risolto, a fine tentativi o a tetto di spesa. Nessuna unione automatica: decidi tu.
+6. Il **Piano dei compiti** esegue, uno alla volta e in una sola copia isolata, un elenco di compiti (agenti o verifiche) che scrivi tu o che l'`orchestratore` propone come bozza (propone soltanto: salvi ed esegui tu). Ogni compito riceve solo le note del progetto che indichi; si ferma al primo intoppo (stop, tetto di spesa, verifica non «ok», script dei controlli cambiato). Nessuna unione automatica.
 
 Regola di sicurezza fissa: nessuna correzione automatica tocca strumenti, permessi, profilo o backend.
 
@@ -98,7 +99,7 @@ Regola di sicurezza fissa: nessuna correzione automatica tocca strumenti, permes
 ```
 npm ci
 npm test             # claude plugin test mod + node --test test/
-npm run typecheck && npm run typecheck:server && npm run typecheck:web
+npm run typecheck:server && npm run typecheck:web
 npm run build        # interfaccia in mod/server/ui
 npm run test:opencode   # serve bun
 npm run test:e2e        # Playwright (dopo la build)

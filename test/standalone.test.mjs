@@ -1100,3 +1100,182 @@ test('il ciclo di correzione dal sito: parte solo da errori già visti, lavora i
   assert.deepEqual([fermato.storia[0].stato, /script di «test» in package\.json è cambiato/.test(fermato.storia[0].motivo), fermato.storia[0].tentativi.length], ['interrotto', true, 1])
   assert.equal((await get('/api/controlli?progetto=ciclo-sabota')).esiti.filter(e => e.corsa !== 'prima').length, 0, 'nessuna verifica è partita')
 })
+
+test('il piano dei compiti dal sito: si propone, si salva, parte solo da un clic e lavora in una sola copia isolata senza toccare il progetto vero', async () => {
+  const cookie = await login()
+  const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
+  const post = (rotta, corpo, origin = base()) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Prova', '-c', 'user.email=prova@localhost', ...args], { cwd: lavoroP, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } })
+  const lavoroP = path.join(root, 'lavoro-piano')
+  const schedaP = path.join(brain, 'progetti', 'piano')
+  const fileOrchestratore = agentsFile('orchestratore')
+  const fileVerificatore = agentsFile('verificatore')
+  const fileSalvati = path.join(brain, 'sistema', 'piani-compiti.json')
+  const fileRegistro = path.join(brain, '.storico', 'piani.jsonl')
+  const verificatoreC = await fs.stat(fileVerificatore).then(() => true, () => false)
+  const copieElenco = async () => (await fs.readdir(path.join(root, 'copie')).catch(() => [])).filter(n => /^[0-9a-f]{16}$/.test(n))
+  const copieCreate = async () => (await copieElenco()).length
+  const fileErrori = path.join(brain, '.storico', 'errori.jsonl')
+  const erroriPrima = await fs.readFile(fileErrori, 'utf8').catch(() => null)
+  const copiePrima = new Set(await copieElenco())
+  const rapporto = oggetto => `Fatto.\n\`\`\`json\n${JSON.stringify(oggetto)}\n\`\`\``
+  const compiti = [
+    { id: 'rivedi', titolo: 'Rivedi', tipo: 'agente', agente: 'revisore', istruzioni: 'Guarda il codice', contesto: ['progetti/piano/note/uno.md'], maxTurni: 5, maxSpesa: 0.5 },
+    { id: 'prova', titolo: 'Prova', tipo: 'verifica', controlli: ['test'], maxSpesa: 0.5 },
+  ]
+  const bozzaFinta = { versione: 1, obiettivo: 'Rivedere il progetto', maxSpesa: 2, compiti }
+  // Le risposte dei finti agenti: la bozza dell'orchestratore (che legge nel progetto vero) e poi, nella copia, il lavoro del revisore e il rapporto del verificatore.
+  const rispostaBozza = `Ecco.\n\`\`\`json\n${JSON.stringify(bozzaFinta)}\n\`\`\``
+  const serie = ['Ho rivisto.', rapporto({ controlli: [{ nome: 'test', esito: 'ok', errori: 0, righe: [] }] })]
+  await fs.mkdir(path.join(schedaP, 'note'), { recursive: true })
+  await fs.mkdir(lavoroP, { recursive: true })
+  await fs.writeFile(path.join(schedaP, 'progetto.md'), `---\nname: piano\ncartella: ${lavoroP}\n---\n# piano\n`)
+  await fs.writeFile(path.join(schedaP, 'note', 'uno.md'), '---\nname: uno\ndescription: Una nota\n---\nCiao\n')
+  await fs.writeFile(path.join(lavoroP, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }))
+  await fs.writeFile(path.join(lavoroP, 'rapporto-finto.md'), rispostaBozza)
+  git('init', '-q', '-b', 'main')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'inizio')
+  const copieAllInizio = await copieCreate()
+
+  try {
+    // Senza cookie 401, con un Origin estraneo 403: per ogni rotta nuova.
+    assert.equal((await fetch(`${base()}/api/piani?progetto=piano`)).status, 401)
+    for (const rotta of ['/api/piani', '/api/piani/agente', '/api/piani/proponi', '/api/piani/avvia', '/api/piani/ferma']) {
+      assert.equal((await fetch(`${base()}${rotta}`, { method: 'POST', body: '{}' })).status, 401, rotta)
+      assert.equal((await post(rotta, {}, 'http://evil.example')).status, 403, rotta)
+    }
+
+    const vuoto = await get('/api/piani?progetto=piano')
+    assert.deepEqual([vuoto.piano, vuoto.orchestratore, vuoto.inCorso, vuoto.storia, vuoto.limiti.compiti.max], [null, false, null, [], 8])
+    assert.ok(vuoto.agenti.some(a => a.name === 'revisore') && !vuoto.agenti.some(a => a.name === 'orchestratore'), 'l’orchestratore non si offre come agente del piano')
+    assert.equal((await fetch(`${base()}/api/piani?progetto=non-esiste`, { headers: { cookie } })).status, 404)
+    assert.equal((await fetch(`${base()}/api/piani?progetto=${encodeURIComponent('../x')}`, { headers: { cookie } })).status, 400)
+
+    // Senza orchestratore, senza piano salvato o senza nulla in corso non parte niente.
+    assert.equal((await post('/api/piani/proponi', { progetto: 'piano', profilo: 'pizzarouter', obiettivo: 'x' })).status, 409)
+    assert.equal((await post('/api/piani/avvia', { progetto: 'piano', profilo: 'pizzarouter' })).status, 409)
+    assert.equal((await post('/api/piani/ferma', {})).status, 404)
+    assert.deepEqual([(await (await post('/api/piani/agente', {})).json()).creato, (await (await post('/api/piani/agente', {})).json()).creato], [true, false])
+    assert.match(await fs.readFile(fileOrchestratore, 'utf8'), /^tools: Read, Grep, Glob$/m)
+    assert.match(await fs.readFile(fileOrchestratore, 'utf8'), /^disallowedTools: Edit, Write, NotebookEdit, Bash$/m)
+
+    // La bozza: obiettivo con un segreto o vuoto no; altrimenti la propone, senza copia e senza salvare niente.
+    assert.equal((await post('/api/piani/proponi', { progetto: 'piano', profilo: 'pizzarouter', obiettivo: '' })).status, 400)
+    assert.equal((await post('/api/piani/proponi', { progetto: 'piano', profilo: 'pizzarouter', obiettivo: `usa sk-ant-api03-${'Q7'.repeat(20)}` })).status, 400)
+    const proposta = await post('/api/piani/proponi', { progetto: 'piano', profilo: 'pizzarouter', obiettivo: 'Rivedere il progetto' })
+    assert.equal(proposta.status, 200)
+    assert.deepEqual((await proposta.json()).bozza, { ...bozzaFinta, compiti: compiti.map(c => ({ ...c })) })
+    assert.equal((await copieCreate()) - copieAllInizio, 0, 'la bozza non crea copie')
+    assert.equal((await get('/api/piani?progetto=piano')).piano, null, 'la bozza non si salva da sola')
+    // Da qui le risposte sono quelle dei compiti: il progetto le ha nell'ultimo commit, da cui nasce la copia.
+    await fs.writeFile(path.join(lavoroP, 'rapporti-finti.json'), JSON.stringify(serie))
+    git('add', '-A')
+    git('commit', '-q', '-m', 'risposte')
+
+    // Il salvataggio: con l'etag giusto; piani che non valgono o etag vecchi no.
+    await post('/api/controlli/agente', {})
+    const { etag } = await get('/api/piani?progetto=piano')
+    assert.equal((await post('/api/piani', { progetto: 'piano', piano: bozzaFinta })).status, 400, 'manca l’etag')
+    assert.equal((await post('/api/piani', { progetto: 'piano', piano: { ...bozzaFinta, compiti: [] }, etag })).status, 400)
+    assert.equal((await post('/api/piani', { progetto: 'piano', piano: { ...bozzaFinta, profilo: 'pizzarouter' }, etag })).status, 400, 'il profilo non sta nel piano')
+    assert.equal((await post('/api/piani', { progetto: 'piano', piano: { ...bozzaFinta, compiti: [{ ...compiti[0], contesto: ['progetti/altro/note/x.md'] }] }, etag })).status, 400)
+    assert.equal((await post('/api/piani', { progetto: 'piano', piano: bozzaFinta, etag }, 'http://evil.example')).status, 403)
+    const salvato = await post('/api/piani', { progetto: 'piano', piano: bozzaFinta, etag })
+    assert.equal(salvato.status, 200)
+    assert.deepEqual((await salvato.json()).piano, bozzaFinta)
+    assert.equal((await fs.stat(fileSalvati)).mode & 0o777, 0o600)
+    assert.equal((await post('/api/piani', { progetto: 'piano', piano: bozzaFinta, etag })).status, 409, 'etag vecchio')
+
+    // Non parte con un profilo che manca o un progetto sbagliato.
+    for (const storto of [{ profilo: '' }, { progetto: 'non-esiste' }, { progetto: '' }]) {
+      const risposta = await post('/api/piani/avvia', { progetto: 'piano', profilo: 'pizzarouter', ...storto })
+      assert.ok([400, 404].includes(risposta.status), `${JSON.stringify(storto)} → ${risposta.status}`)
+    }
+
+    const avviato = await post('/api/piani/avvia', { progetto: 'piano', profilo: 'pizzarouter' })
+    assert.equal(avviato.status, 200)
+    const { esecuzione } = await avviato.json()
+    assert.deepEqual([esecuzione.stato, esecuzione.progetto, esecuzione.profilo, esecuzione.maxSpesa], ['in-corso', 'piano', 'pizzarouter', 2])
+    // Finché il piano è in corso, la sua copia risulta occupata (si guarda la copia prima, poi il piano: se il piano è ancora in corso dopo, lo era anche prima).
+    const finito = await until(async () => {
+      const elenco = (await get('/api/copie')).copie
+      const dati = await get('/api/piani?progetto=piano')
+      if (dati.inCorso !== null && dati.inCorso.copia !== '') {
+        assert.equal(elenco.find(x => x.id === dati.inCorso.copia)?.inCorso, true, 'la copia del piano in corso è occupata')
+      }
+      return dati.storia.length === 1 && dati
+    }, 30_000)
+    const [e] = finito.storia
+    assert.deepEqual([e.stato, e.motivo, e.compiti.map(c => [c.id, c.stato])], ['completato', '', [['rivedi', 'fatto'], ['prova', 'fatto']]])
+    assert.match(e.copia, /^[0-9a-f]{16}$/)
+    assert.equal(finito.inCorso, null)
+    assert.equal((await fs.stat(fileRegistro)).mode & 0o777, 0o600)
+    const registrato = await fs.readFile(fileRegistro, 'utf8')
+    assert.doesNotMatch(registrato, /Guarda il codice|istruzioni|prompt/)
+    assert.equal((await copieCreate()) - copieAllInizio, 1, 'tutto il piano in una sola copia')
+    assert.equal(git('status', '--porcelain').trim(), '', 'il progetto vero non è stato toccato')
+    // La verifica del piano è nel registro dei controlli, sulla copia.
+    const esiti = (await get('/api/controlli?progetto=piano')).esiti
+    assert.deepEqual(esiti.map(x => [x.esito, x.copia, x.ciclo]), [['ok', true, true]])
+    // Dopo la fine un altro piano può partire e un ciclo di correzione di questo progetto non trova ostacoli (qui solo: non ci sono errori da correggere).
+    assert.equal((await post('/api/piani/ferma', {})).status, 404)
+  } finally {
+    await fs.rm(schedaP, { recursive: true, force: true })
+    for (const id of await copieElenco()) if (!copiePrima.has(id)) await fs.rm(path.join(root, 'copie', id), { recursive: true, force: true })
+    for (const f of [fileOrchestratore, fileSalvati, fileRegistro, `${fileRegistro}.1`]) await fs.rm(f, { force: true })
+    if (erroriPrima === null) await fs.rm(fileErrori, { force: true })
+    else await fs.writeFile(fileErrori, erroriPrima)
+    if (!verificatoreC) await fs.rm(fileVerificatore, { force: true })
+  }
+})
+
+test('un piano e una verifica dello stesso progetto che partono insieme: parte uno solo', async () => {
+  const cookie = await login()
+  const get = async rotta => (await fetch(`${base()}${rotta}`, { headers: { cookie } })).json()
+  const post = (rotta, corpo) => fetch(`${base()}${rotta}`, { method: 'POST', headers: { cookie, origin: base(), 'content-type': 'application/json' }, body: JSON.stringify(corpo) })
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Prova', '-c', 'user.email=prova@localhost', ...args], { cwd: lavoroG, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } })
+  const lavoroG = path.join(root, 'lavoro-gara')
+  const schedaG = path.join(brain, 'progetti', 'gara')
+  const fileVerificatore = agentsFile('verificatore')
+  const fileSalvati = path.join(brain, 'sistema', 'piani-compiti.json')
+  const fileRegistro = path.join(brain, '.storico', 'piani.jsonl')
+  const fileErrori = path.join(brain, '.storico', 'errori.jsonl')
+  const verificatoreC = await fs.stat(fileVerificatore).then(() => true, () => false)
+  const erroriPrima = await fs.readFile(fileErrori, 'utf8').catch(() => null)
+  const copieElenco = async () => (await fs.readdir(path.join(root, 'copie')).catch(() => [])).filter(n => /^[0-9a-f]{16}$/.test(n))
+  const copiePrima = new Set(await copieElenco())
+  const piano = { versione: 1, obiettivo: 'Rivedere', maxSpesa: 1, compiti: [{ id: 'uno', titolo: 'Rivedi', tipo: 'agente', agente: 'revisore', istruzioni: 'Guarda', maxTurni: 5, maxSpesa: 0.5 }] }
+  await fs.mkdir(schedaG, { recursive: true })
+  await fs.mkdir(lavoroG, { recursive: true })
+  await fs.writeFile(path.join(schedaG, 'progetto.md'), `---\nname: gara\ncartella: ${lavoroG}\n---\n# gara\n`)
+  await fs.writeFile(path.join(lavoroG, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }))
+  await fs.writeFile(path.join(lavoroG, 'rapporti-finti.json'), JSON.stringify(['Ho rivisto.']))
+  git('init', '-q', '-b', 'main')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'inizio')
+
+  try {
+    await post('/api/controlli/agente', {})
+    const { etag } = await get('/api/piani?progetto=gara')
+    assert.equal((await post('/api/piani', { progetto: 'gara', piano, etag })).status, 200)
+    const esiti = await Promise.all([
+      post('/api/controlli/verifica', { progetto: 'gara', controlli: ['test'], profilo: 'pizzarouter', copiaIsolata: true }),
+      post('/api/piani/avvia', { progetto: 'gara', profilo: 'pizzarouter' }),
+    ])
+    assert.deepEqual(esiti.map(r => r.status).sort(), [200, 409], 'uno solo parte, l’altro trova l’ostacolo')
+    // Aspetta che quello partito finisca: un piano nella storia, o gli esiti della verifica.
+    await until(async () => {
+      const dati = await get('/api/piani?progetto=gara')
+      const verifica = (await get('/api/controlli?progetto=gara')).esiti
+      return dati.inCorso === null && (dati.storia.length === 1 || verifica.length === 1)
+    }, 30_000)
+  } finally {
+    await fs.rm(schedaG, { recursive: true, force: true })
+    for (const id of await copieElenco()) if (!copiePrima.has(id)) await fs.rm(path.join(root, 'copie', id), { recursive: true, force: true })
+    for (const f of [fileSalvati, fileRegistro, `${fileRegistro}.1`]) await fs.rm(f, { force: true })
+    if (erroriPrima === null) await fs.rm(fileErrori, { force: true })
+    else await fs.writeFile(fileErrori, erroriPrima)
+    if (!verificatoreC) await fs.rm(fileVerificatore, { force: true })
+  }
+})

@@ -246,6 +246,58 @@ export interface CicliData {
   storia: CicloVisto[]
   errore: string
 }
+export interface CompitoPiano {
+  id: string
+  titolo: string
+  tipo: 'agente' | 'verifica'
+  agente?: string
+  istruzioni?: string
+  controlli?: ControlloVisto['nome'][]
+  contesto?: string[]
+  maxTurni?: number
+  maxSpesa: number
+}
+export interface PianoVisto {
+  versione: 1
+  obiettivo: string
+  maxSpesa: number
+  compiti: CompitoPiano[]
+}
+export interface CompitoEseguito {
+  id: string
+  titolo: string
+  tipo: 'agente' | 'verifica'
+  stato: 'in-attesa' | 'in-corso' | 'fatto' | 'fallito' | 'fermato' | 'saltato'
+  costo: number
+  motivo: string
+}
+export interface EsecuzionePiano {
+  id: string
+  progetto: string
+  profilo: string
+  maxSpesa: number
+  stato: 'in-corso' | 'completato' | 'non-completato' | 'interrotto'
+  motivo: string
+  /** La copia isolata dove hanno lavorato i compiti. */
+  copia: string
+  inizio: number
+  fine: number | null
+  speso: number
+  compiti: CompitoEseguito[]
+  attivita: string
+}
+export interface PianiData {
+  progetto: string
+  piano: PianoVisto | null
+  etag: string
+  avviso?: string
+  limiti: { compiti: { min: number; max: number }; spesa: { predefinito: number; min: number; max: number } }
+  orchestratore: boolean
+  agenti: { name: string; description: string }[]
+  inCorso: EsecuzionePiano | null
+  storia: EsecuzionePiano[]
+  errore: string
+}
 export type LintKind = 'orfana' | 'collegamento-rotto' | 'senza-descrizione' | 'vecchia' | 'doppione' | 'collegamento-mancante'
 export interface LintIssue {
   kind: LintKind

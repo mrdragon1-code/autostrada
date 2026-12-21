@@ -7,7 +7,6 @@
     "typecheck:web": "tsc -p web",
     "test": "claude plugin test mod && node --test test/",
     "validate": "claude plugin validate mod",
-    "typecheck": "tsc -p mod --noEmit",
     "test:opencode": "bun test opencode",
     "typecheck:server": "tsc -p mod/server",
     "test:e2e": "playwright test"

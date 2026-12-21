@@ -32,6 +32,8 @@ import { vistaSkill } from './skills-vista.ts'
 import { createModelliPizza } from './pizzarouter-modelli.ts'
 import { proposteAgenti } from './proposte.ts'
 import { AGENTE_CORRETTORE, LIMITI_CICLO, creaAttese, creaCicli, creaRegistroCicli } from './ciclo.ts'
+import { creaEsecutorePiani, creaRegistroPiani } from './orchestratore.ts'
+import { AGENTE_ORCHESTRATORE, LIMITI_PIANO, leggiNote, leggiPiano, leggiProposta, progettoValido, promptProposta, provaObiettivo, salvaPiano } from './piani.ts'
 import { AGENTE_VERIFICATORE, controlliDaPackage, creaRegistroControlli, creaVerifiche, type Controllo, type EsitoControllo } from './controlli.ts'
 import { creaCorrezioni } from './correzioni.ts'
 import { rimedioPer, vistaRimedio } from './rimedi.ts'
@@ -137,16 +139,18 @@ const registroControlli = creaRegistroControlli({ file: path.join(BRAIN, '.stori
 /** I controlli che un progetto sa fare: quelli del `package.json` nella sua cartella di lavoro (un collegamento o un file illeggibile non ne dà). */
 const controlliDi = async (progetto: string): Promise<Controllo[]> =>
   controlliDaPackage(await readRegular(path.join(await esecuzione.cartellaProgetto(progetto), 'package.json'), 64 * 1024, true).then(r => r.text, () => ''))
+/** I controlli della copia isolata di un progetto, com'è scritto adesso nel suo `package.json`. */
+const controlliDiCopia = async (progetto: string, copia: string): Promise<Controllo[]> => {
+  const { cwd } = await copie.apri(copia, progetto)
+  return controlliDaPackage(await readRegular(path.join(cwd, 'package.json'), 64 * 1024, true).then(r => r.text, () => ''))
+}
 const verifiche = creaVerifiche({ avvia: (body, interne) => esecuzione.avvia(body, interne), registro: registroControlli, controlli: controlliDi })
 const registroCicli = creaRegistroCicli({ file: path.join(BRAIN, '.storico', 'cicli.jsonl'), onChange: () => notifyLater('storico') })
 /** Il ciclo di correzione: il correttore e il verificatore lavorano a turno nella stessa copia isolata (la prima corsa la crea, le altre la riaprono). */
 const cicli = creaCicli({
   esiti: () => registroControlli.leggi(),
   controlliProgetto: controlliDi,
-  controlliCopia: async (progetto, copia) => {
-    const { cwd } = await copie.apri(copia, progetto)
-    return controlliDaPackage(await readRegular(path.join(cwd, 'package.json'), 64 * 1024, true).then(r => r.text, () => ''))
-  },
+  controlliCopia: controlliDiCopia,
   verificaInCorso: progetto => verifiche.inCorso(progetto) !== null,
   avviaCorrezione: async ({ progetto, profilo, prompt, copia, maxSpesa, maxTurni }) => {
     const corpo = { profilo, progetto, agente: AGENTE_CORRETTORE.name, prompt, maxTurni, maxSpesa }
@@ -160,6 +164,54 @@ const cicli = creaCicli({
   registro: registroCicli,
   onChange: () => notifyLater('storico'),
 })
+const registroPiani = creaRegistroPiani({ file: path.join(BRAIN, '.storico', 'piani.jsonl'), onChange: () => notifyLater('storico') })
+const nomiAgenti = async (): Promise<Set<string>> => new Set((await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.map(a => a.name))
+/** Il piano dei compiti: i compiti partono uno alla volta nella stessa copia isolata (il primo la crea, gli altri la riaprono). */
+const piani = creaEsecutorePiani({
+  piano: async progetto => (await leggiPiano(BRAIN, progetto)).piano,
+  agenti: nomiAgenti,
+  note: (progetto, percorsi) => leggiNote(BRAIN, progetto, percorsi),
+  controlliProgetto: controlliDi,
+  controlliCopia: controlliDiCopia,
+  ostacolo: progetto => {
+    if (cicli.inCorso()?.progetto === progetto) return 'un ciclo di correzione di questo progetto è in corso: aspetta che finisca o fermalo'
+    if (verifiche.inCorso(progetto) !== null) return 'una verifica di questo progetto è in corso: aspetta che finisca'
+    return undefined
+  },
+  avviaAgente: async ({ progetto, profilo, agente, prompt, copia, maxSpesa, maxTurni }) => {
+    const corpo = { profilo, progetto, agente, prompt, maxTurni, maxSpesa }
+    const corsa = copia === undefined ? await esecuzione.avvia({ ...corpo, copiaIsolata: true }) : await esecuzione.avvia(corpo, { copia })
+    return { id: corsa.id, copia: corsa.copia }
+  },
+  avviaVerifica: ({ progetto, controlli, profilo, copia, maxSpesa }) => verifiche.avvia(progetto, controlli, { profilo, copia, maxSpesa }),
+  attendiCorsa: id => corseFinite.attendi(id),
+  attendiVerifica: id => verificheFinite.attendi(id),
+  ferma: id => esecuzione.ferma(id),
+  registro: registroPiani,
+  onChange: () => notifyLater('storico'),
+})
+/** Un'altra bozza dell'orchestratore è in preparazione: una alla volta. */
+let proponendo = false
+/** Progetti dove un piano, un ciclo o una verifica sta partendo: tra il controllo e la partenza ci sono attese, e nessuno deve infilarcisi in mezzo. */
+const inPartenza = new Set<string>()
+/**
+ * Fa partire un piano, un ciclo o una verifica di un progetto da solo: finché non è partito (o fallito) un altro non può cominciare lì, e mentre un
+ * piano di questo progetto è in corso un ciclo o una verifica a mano non partono (il piano controlla a sua volta ciclo e verifiche già in corso).
+ */
+async function inEsclusiva<T>(progetto: unknown, parti: () => Promise<T>): Promise<T> {
+  if (typeof progetto !== 'string') return parti()
+  if (inPartenza.has(progetto)) throw new HttpError(409, 'un piano, un ciclo o una verifica di questo progetto sta partendo: riprova tra un attimo')
+  inPartenza.add(progetto)
+  try {
+    return await parti()
+  } finally {
+    inPartenza.delete(progetto)
+  }
+}
+/** Un piano di questo progetto è in corso: un ciclo o una verifica a mano ci lavorerebbero sopra. */
+const pianoOccupa = (progetto: unknown) => {
+  if (piani.inCorso()?.progetto === progetto) throw new HttpError(409, 'un piano dei compiti di questo progetto è in corso: aspetta che finisca o fermalo')
+}
 /** Crea un agente del sito solo se manca: uno che c'è già (anche cambiato da te) non si tocca. Dice se l'ha creato. */
 const creaSeManca = async (definizione: Record<string, unknown> & { name: string }): Promise<boolean> => {
   if ((await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.some(a => a.name === definizione.name)) return false
@@ -169,8 +221,8 @@ const creaSeManca = async (definizione: Record<string, unknown> & { name: string
 /** Vuoto se le corse si possono avviare; altrimenti il perché. */
 let motivoCorse = STANDALONE ? '' : 'le corse partono solo dal sito avviato da solo (autostrada-sito)'
 const ID = /^[A-Za-z0-9_-]{6,40}$/
-/** Una corsa ci lavora, o ci lavora un ciclo di correzione (anche negli intervalli tra una corsa e l'altra). */
-const copiaOccupata = (id: string) => esecuzione.copiaInUso(id) || cicli.usaCopia(id)
+/** Una corsa ci lavora, o ci lavora un ciclo di correzione o un piano dei compiti (anche negli intervalli tra una corsa e l'altra). */
+const copiaOccupata = (id: string) => esecuzione.copiaInUso(id) || cicli.usaCopia(id) || piani.usaCopia(id)
 /** Di una copia isolata il sito mostra cosa serve a riconoscerla, non dove tiene i suoi file. */
 const vistaCopia = (m: CopiaMeta) => ({
   id: m.id,
@@ -542,8 +594,12 @@ async function api(req: http.IncomingMessage, res: Reply, url: URL) {
       return reply(res, 200, { creato: await creaSeManca(AGENTE_VERIFICATORE) })
     case 'POST /api/controlli/verifica': {
       const { progetto, controlli, profilo, copiaIsolata } = await readJson(req)
-      if (!(await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.some(a => a.name === AGENTE_VERIFICATORE.name)) throw new HttpError(409, 'manca l’agente verificatore: crealo prima')
-      return reply(res, 200, { run: await verifiche.avvia(progetto, controlli, { profilo, copiaIsolata }) })
+      const run = await inEsclusiva(progetto, async () => {
+        pianoOccupa(progetto)
+        if (!(await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.some(a => a.name === AGENTE_VERIFICATORE.name)) throw new HttpError(409, 'manca l’agente verificatore: crealo prima')
+        return verifiche.avvia(progetto, controlli, { profilo, copiaIsolata })
+      })
+      return reply(res, 200, { run })
     }
     case 'GET /api/cicli': {
       const progetto = url.searchParams.get('progetto') ?? ''
@@ -563,12 +619,70 @@ async function api(req: http.IncomingMessage, res: Reply, url: URL) {
       return reply(res, 200, { creato: await creaSeManca(AGENTE_CORRETTORE) })
     case 'POST /api/cicli': {
       const { progetto, profilo, controlli, maxTentativi, maxSpesa } = await readJson(req)
-      const nomi = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.map(a => a.name)
-      if (!nomi.includes(AGENTE_CORRETTORE.name) || !nomi.includes(AGENTE_VERIFICATORE.name)) throw new HttpError(409, 'servono gli agenti correttore e verificatore: creali prima')
-      return reply(res, 200, { ciclo: await cicli.avvia({ progetto, profilo, controlli, maxTentativi, maxSpesa }) })
+      const ciclo = await inEsclusiva(progetto, async () => {
+        pianoOccupa(progetto)
+        const nomi = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents.map(a => a.name)
+        if (!nomi.includes(AGENTE_CORRETTORE.name) || !nomi.includes(AGENTE_VERIFICATORE.name)) throw new HttpError(409, 'servono gli agenti correttore e verificatore: creali prima')
+        return cicli.avvia({ progetto, profilo, controlli, maxTentativi, maxSpesa })
+      })
+      return reply(res, 200, { ciclo })
     }
     case 'POST /api/cicli/ferma':
       return reply(res, 200, { ciclo: cicli.ferma() })
+    case 'GET /api/piani': {
+      const progetto = await progettoValido(BRAIN, url.searchParams.get('progetto'))
+      const elenco = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents
+      const storia = (await registroPiani.leggi()).filter(p => p.progetto === progetto).slice(0, 10)
+      return reply(res, 200, {
+        progetto,
+        ...(await leggiPiano(BRAIN, progetto)),
+        limiti: LIMITI_PIANO,
+        orchestratore: elenco.some(a => a.name === AGENTE_ORCHESTRATORE.name),
+        agenti: elenco.filter(a => a.name !== AGENTE_ORCHESTRATORE.name).map(a => ({ name: a.name, description: a.description })),
+        inCorso: piani.inCorso(),
+        storia,
+        errore: registroPiani.errore(),
+      })
+    }
+    case 'POST /api/piani': {
+      const { progetto, piano, etag } = await readJson(req)
+      const nome = await progettoValido(BRAIN, progetto)
+      const salvato = await inSerie(async () => salvaPiano(BRAIN, nome, piano, etag, await nomiAgenti()))
+      notify('storico')
+      return reply(res, 200, salvato)
+    }
+    case 'POST /api/piani/agente':
+      return reply(res, 200, { creato: await creaSeManca(AGENTE_ORCHESTRATORE) })
+    case 'POST /api/piani/proponi': {
+      const { progetto, profilo, obiettivo } = await readJson(req)
+      const nome = await progettoValido(BRAIN, progetto)
+      const scopo = provaObiettivo(obiettivo)
+      if ('errore' in scopo) throw new HttpError(400, scopo.errore)
+      const elenco = (await listaAgenti(BRAIN, CLAUDE_DIR, DOVE)).agents
+      if (!elenco.some(a => a.name === AGENTE_ORCHESTRATORE.name)) throw new HttpError(409, 'manca l’agente orchestratore: crealo prima')
+      if (proponendo) throw new HttpError(409, 'una bozza è già in preparazione: aspetta che finisca')
+      proponendo = true
+      try {
+        const offerti = elenco.filter(a => a.name !== AGENTE_ORCHESTRATORE.name)
+        const note = ((await scanBrain(BRAIN)).projects.find(p => p.name === nome)?.notes ?? []).map(n => ({ percorso: n.path, titolo: n.title }))
+        // Solo lettura e nella cartella vera: l'orchestratore non ha strumenti per cambiare niente, e non nasce nessuna copia.
+        const corsa = await esecuzione.avvia({ profilo, progetto: nome, agente: AGENTE_ORCHESTRATORE.name, prompt: promptProposta(nome, scopo.obiettivo, offerti.map(a => ({ name: a.name, description: a.description })), note), maxTurni: 15, maxSpesa: 0.5 })
+        const fatta = await corseFinite.attendi(corsa.id)
+        if (fatta.stato !== 'finita') throw new HttpError(409, `l’orchestratore non ha finito${fatta.errore === '' ? '' : `: ${fatta.errore}`}`)
+        const bozza = leggiProposta(fatta.risultato, nome, new Set(offerti.map(a => a.name)), new Set(note.map(n => n.percorso)))
+        if ('errore' in bozza) throw new HttpError(422, bozza.errore)
+        return reply(res, 200, { bozza: bozza.piano })
+      } finally {
+        proponendo = false
+      }
+    }
+    case 'POST /api/piani/avvia': {
+      const { progetto, profilo } = await readJson(req)
+      const nome = await progettoValido(BRAIN, progetto)
+      return reply(res, 200, { esecuzione: await inEsclusiva(nome, () => piani.avvia({ progetto: nome, profilo })) })
+    }
+    case 'POST /api/piani/ferma':
+      return reply(res, 200, { esecuzione: piani.ferma() })
     case 'GET /api/regole':
       return reply(res, 200, { ...(await leggiRegole(BRAIN)), predefinite: REGOLE_PREDEFINITE, limiti: LIMITI_REGOLE })
     case 'POST /api/regole': {
@@ -598,7 +712,7 @@ async function api(req: http.IncomingMessage, res: Reply, url: URL) {
       // Solo il sito che lancia le corse sa quali copie sono in uso: da un altro si rischierebbe di toglierne una mentre ci si lavora.
       if (!STANDALONE) throw new HttpError(503, 'tenere o scartare una copia si fa dal sito avviato da solo (autostrada-sito)')
       const { id } = await readJson(req)
-      if (typeof id === 'string' && copiaOccupata(id)) throw new HttpError(409, 'una corsa o un ciclo di correzione sta ancora lavorando su questa copia, o se ne sta creando una: aspetta che finisca, o fermalo')
+      if (typeof id === 'string' && copiaOccupata(id)) throw new HttpError(409, 'una corsa, un ciclo di correzione o un piano sta ancora lavorando su questa copia, o se ne sta creando una: aspetta che finisca, o fermalo')
       const esito = route === 'POST /api/copie/tieni' ? await copie.tieni(id) : (await copie.scarta(id), { ok: true })
       runsChanged()
       return reply(res, 200, esito)

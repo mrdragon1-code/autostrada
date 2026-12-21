@@ -117,7 +117,7 @@ const migliora = (dopo: Punteggio, prima: Punteggio) => {
 }
 
 /** Dollari a due decimali: 1.3 − 1 non deve dare 0.30000000000000004 a chi controlla il tetto. */
-const centesimi = (n: number) => Math.round(n * 100) / 100
+export const centesimi = (n: number) => Math.round(n * 100) / 100
 
 const restoDi = (e: Pick<EsitoControllo, 'controllo' | 'esito' | 'errori' | 'righe'>): Resto => ({ controllo: e.controllo, esito: e.esito, errori: e.errori, righe: e.righe.slice(0, MAX_RIGHE_RESTO) })
 

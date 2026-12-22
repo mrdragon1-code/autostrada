@@ -406,6 +406,8 @@ export function creaPiattaforma(dip: Partial<Dipendenze> = {}) {
       dati,
       /** Dove sta la configurazione di opencode: `~/.config/opencode` anche su Windows, che non ha un'altra cartella sua. */
       configOpencode: (c = casa()) => P.join(c, '.config', 'opencode'),
+      /** Dove il servizio di opencode scrive il suo indirizzo: `~/.local/state/opencode` (o `XDG_STATE_HOME`). */
+      statoOpencode: (c = casa()) => P.join((c === casa() && variabile('XDG_STATE_HOME')) || P.join(c, '.local', 'state'), 'opencode'),
       worktrees: (c = casa()) => P.join(dati(c), 'autostrada', 'worktrees'),
       /** I socket: `XDG_RUNTIME_DIR` (o la cartella temporanea) su Linux, una cartella dell'app su Windows. */
       runtime,

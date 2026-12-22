@@ -8,6 +8,8 @@ export const DEFAULT_TTL_MS = 120_000
 /** Quello che si approva si deve leggere per intero: oltre questa lunghezza la richiesta si può solo rifiutare. */
 export const MAX_LABEL = 2000
 const MAX_PENDING = 50
+/** Tetto a parte per quelle senza scadenza: una fonte che ne tiene molte aperte non deve togliere posto alle altre. */
+const MAX_SENZA_SCADENZA = 50
 
 export type Decision = 'once' | 'reject'
 export type Source = 'opencode' | 'claude'
@@ -22,7 +24,8 @@ export interface Approval {
   /** Il testo mostrato non è tutto quello che l'agente chiede (troppo lungo, o con parti nascoste perché sembrano segreti): non si consente da qui. */
   parziale: boolean
   creata: number
-  scade: number
+  /** `null` se resta finché la fonte la tiene aperta. */
+  scade: number | null
   /** Si può fermare l'agente da qui. */
   fermabile: boolean
 }
@@ -37,9 +40,10 @@ export interface NewApproval {
   /**
    * Cosa fare se nessuno decide in tempo (o se il sito si ferma): `rifiuta` risponde "rifiuta" a chi aspetta;
    * `lascia` toglie la richiesta dal sito e la lascia a chi l'ha fatta, che può averla anche altrove (la TUI di opencode).
+   * `mai`: nessuna scadenza, la toglie (`forget`) chi segue la fonte quando lì non è più aperta.
    * Non esiste un modo di consentire da soli.
    */
-  allaScadenza?: 'rifiuta' | 'lascia'
+  allaScadenza?: 'rifiuta' | 'lascia' | 'mai'
   /** Quanto resta in attesa questa richiesta, se diverso dal predefinito (mai di più). */
   ttlMs?: number
   /** Ferma l'agente che ha chiesto (stop, non pausa). Assente se non si può. */
@@ -50,10 +54,10 @@ export interface NewApproval {
 
 interface Entry extends Approval {
   key: string
-  allaScadenza: 'rifiuta' | 'lascia'
+  allaScadenza: NonNullable<NewApproval['allaScadenza']>
   rispondi: NewApproval['rispondi']
   ferma?: NewApproval['ferma']
-  timer: ReturnType<typeof setTimeout>
+  timer?: ReturnType<typeof setTimeout>
 }
 
 /** Caratteri di controllo e invisibili (inversione del testo, spazi a larghezza zero): cambierebbero ciò che si legge senza cambiare ciò che gira. */
@@ -80,7 +84,7 @@ export function createApprovals({ ttlMs = DEFAULT_TTL_MS, now = Date.now, onChan
     clearTimeout(entry.timer)
     pending.delete(entry.id)
     onChange()
-    if (decision === 'scaduta' && entry.allaScadenza === 'lascia') return
+    if (decision === 'scaduta' && entry.allaScadenza !== 'rifiuta') return
     const answer = decision === 'scaduta' ? 'reject' : decision
     // Un errore di rete qui non deve fermare il sito: la richiesta è già tolta dalla lista.
     Promise.resolve()
@@ -92,8 +96,10 @@ export function createApprovals({ ttlMs = DEFAULT_TTL_MS, now = Date.now, onChan
     /** Aggiunge una richiesta; con troppe richieste aperte, o se esiste già, restituisce `undefined` e rifiuta quella nuova. */
     add(input: NewApproval): string | undefined {
       for (const entry of pending.values()) if (entry.key === input.key) return entry.id
-      if (pending.size >= MAX_PENDING) {
-        if (input.allaScadenza === 'lascia') return undefined
+      const senzaScadenza = input.allaScadenza === 'mai'
+      const occupate = [...pending.values()].filter(entry => (entry.scade === null) === senzaScadenza).length
+      if (occupate >= (senzaScadenza ? MAX_SENZA_SCADENZA : MAX_PENDING)) {
+        if ((input.allaScadenza ?? 'rifiuta') !== 'rifiuta') return undefined
         Promise.resolve()
           .then(() => input.rispondi('reject'))
           .catch(() => undefined)
@@ -113,13 +119,15 @@ export function createApprovals({ ttlMs = DEFAULT_TTL_MS, now = Date.now, onChan
         etichetta: testo,
         parziale,
         creata: created,
-        scade: created + durata,
+        scade: senzaScadenza ? null : created + durata,
         fermabile: input.ferma !== undefined,
         rispondi: input.rispondi,
         ferma: input.ferma,
-        timer: setTimeout(() => finish(entry, 'scaduta'), durata),
       }
-      entry.timer.unref()
+      if (entry.scade !== null) {
+        entry.timer = setTimeout(() => finish(entry, 'scaduta'), durata)
+        entry.timer.unref()
+      }
       pending.set(id, entry)
       onChange()
       return id

@@ -28,7 +28,7 @@ import { dovePredefinito } from './lancio.ts'
 import { cambiaModalita, leggiModalita } from './modalita.ts'
 import { mcpConfig } from './mcp-config.ts'
 import { createOffice } from './office.ts'
-import { OPENCODE_URL, followOpencodePermissions } from './opencode-permessi.ts'
+import { followOpencodePermissions, leggiServizio } from './opencode-permessi.ts'
 import { copiaSkill, creaSkill, eliminaSkill, leggiOriginale, leggiSkill, salvaSkill } from './skills-file.ts'
 import { vistaSkill } from './skills-vista.ts'
 import { createModelliPizza } from './pizzarouter-modelli.ts'
@@ -1110,19 +1110,13 @@ function listenForApprovals() {
   })
 }
 
-/** La password del servizio opencode sta nel suo file di configurazione (permessi 600), mai altrove. `AUTOSTRADA_OPENCODE_URL=` vuoto lo esclude. */
+/** Indirizzo e password del servizio opencode si leggono dai suoi file (permessi 600), mai altrove. `AUTOSTRADA_OPENCODE_URL=` vuoto lo esclude. */
 function followOpencodeServer() {
-  const base = process.env.AUTOSTRADA_OPENCODE_URL ?? OPENCODE_URL
+  const base = process.env.AUTOSTRADA_OPENCODE_URL
   if (base === '') return
-  const file = process.env.AUTOSTRADA_OPENCODE_SERVICE ?? path.join(piattaforma.cartelle.configOpencode(), 'service.json')
-  let password: string | undefined
-  try {
-    const { password: value } = JSON.parse(fss.readFileSync(file, 'utf8')) as { password?: unknown }
-    if (typeof value === 'string' && value !== '') password = value
-  } catch {
-    // Nessun file: il servizio gira senza password, oppure non c'è.
-  }
-  const follower = followOpencodePermissions({ approvals, password, base })
+  const file = process.env.AUTOSTRADA_OPENCODE_SERVICE
+  const files = file ? [file] : [piattaforma.cartelle.statoOpencode(), piattaforma.cartelle.configOpencode()].map(dir => path.join(dir, 'service.json'))
+  const follower = followOpencodePermissions({ approvals, servizio: () => leggiServizio(files, base) })
   process.on('exit', () => follower.stop())
 }
 

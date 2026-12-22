@@ -1,10 +1,13 @@
-// Le richieste di permesso: si decide una volta, scade sempre in rifiuto (o si lascia a chi l'ha fatta), mai in consenso.
+// Le richieste di permesso: si decide una volta, allo scadere si rifiuta o si lascia a chi l'ha fatta, mai si consente.
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
 
 import { createApprovals } from '../mod/server/approvazioni.ts'
-import { followOpencodePermissions } from '../mod/server/opencode-permessi.ts'
+import { OPENCODE_URL, followOpencodePermissions, leggiServizio } from '../mod/server/opencode-permessi.ts'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 3000) => {
@@ -60,6 +63,21 @@ test('la stessa richiesta non si duplica, il testo è redatto e breve, e le rich
   await wait(10)
   assert.equal(answers.filter(x => x === 'reject').length, 11)
   a.rejectAll()
+})
+
+test('quelle senza scadenza hanno un tetto a parte: una fonte piena non toglie posto alle altre', async () => {
+  const answers = []
+  const a = createApprovals({ ttlMs: 60_000 })
+  for (let i = 0; i < 60; i++) a.add(input(`o${i}`, answers, { fonte: 'opencode', allaScadenza: 'mai' }))
+  assert.equal(a.list().length, 50)
+  assert.ok(a.list().every(x => x.scade === null))
+  assert.ok(a.add(input('c1', answers)))
+  assert.ok(a.add(input('c2', answers, { allaScadenza: 'lascia' })))
+  await wait(10)
+  assert.deepEqual(answers, [])
+  a.rejectAll()
+  await wait(10)
+  assert.deepEqual(answers, ['reject'])
 })
 
 test('quello che si consente si legge per intero: il testo parziale si può solo rifiutare', async () => {
@@ -197,4 +215,57 @@ test('opencode: se il servizio non c è si riprova senza far cadere il sito', as
   await wait(80)
   follow.stop()
   assert.equal(approvals.list().length, 0)
+})
+
+test('opencode: la richiesta resta finché è aperta, e sparisce se il servizio non la conosce più', async () => {
+  const aperte = new Map([['per_a', { id: 'per_a', sessionID: 'ses_1', action: 'bash', resources: ['ls'] }]])
+  const server = http.createServer((req, res) => {
+    const json = (status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    const una = /^\/api\/session\/ses_1\/permission\/(per_[a-z])$/.exec(req.url)
+    if (req.url === '/api/event') res.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(': connesso\n\n')
+    else if (una) json(aperte.has(una[1]) ? 200 : 404, { data: aperte.get(una[1]) })
+    else if (req.url === '/api/session/active') json(200, { data: { ses_1: { type: 'running' } } })
+    else if (req.url === '/api/session/ses_1/permission') json(200, { data: [...aperte.values()] })
+    else json(200, { data: [] })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const approvals = createApprovals({ ttlMs: 10 })
+  const follow = followOpencodePermissions({ approvals, servizio: () => ({ base: `http://127.0.0.1:${server.address().port}` }), retryMs: 20, controlloMs: 20 })
+  try {
+    // Trovata dalle sessioni al lavoro, senza eventi, e ancora lì ben oltre la scadenza delle altre fonti.
+    await until(() => approvals.list().length === 1)
+    await wait(80)
+    assert.deepEqual(approvals.list().map(a => [a.etichetta, a.scade]), [['ls', null]])
+    aperte.clear()
+    await until(() => approvals.list().length === 0)
+    // Con il servizio caduto non resta in mostra niente che non si possa decidere.
+    aperte.set('per_b', { id: 'per_b', sessionID: 'ses_1', action: 'bash', resources: ['pwd'] })
+    await until(() => approvals.list().length === 1)
+    server.closeAllConnections()
+    server.close()
+    await until(() => approvals.list().length === 0)
+  } finally {
+    follow.stop()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('opencode: indirizzo e password dai file del servizio, e solo verso questo computer', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'oc-'))
+  const stato = path.join(dir, 'stato.json')
+  const config = path.join(dir, 'config.json')
+  await writeFile(config, JSON.stringify({ password: 'vecchia' }))
+  await writeFile(stato, JSON.stringify({ url: 'http://127.0.0.1:5555', password: 'nuova' }))
+  assert.deepEqual(leggiServizio([stato, config]), { base: 'http://127.0.0.1:5555', password: 'nuova' })
+  assert.equal(leggiServizio([stato], 'http://127.0.0.1:1').base, 'http://127.0.0.1:1')
+  for (const url of ['http://192.168.1.9:80', 'https://127.0.0.1:1', 'http://127.0.0.1.example.com', 'non un url']) {
+    await writeFile(stato, JSON.stringify({ url }))
+    assert.deepEqual(leggiServizio([stato, config]), { base: OPENCODE_URL, password: 'vecchia' }, url)
+  }
+  assert.deepEqual(leggiServizio([path.join(dir, 'manca.json')]), { base: OPENCODE_URL, password: undefined })
+  await rm(dir, { recursive: true, force: true })
 })

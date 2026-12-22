@@ -332,7 +332,8 @@ export interface Approval {
   etichetta: string
   parziale: boolean
   creata: number
-  scade: number
+  /** `null` se resta finché la fonte la tiene aperta. */
+  scade: number | null
   fermabile: boolean
 }
 

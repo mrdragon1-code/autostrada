@@ -210,7 +210,7 @@ export function Approvazioni() {
     <section className="page">
       <header className="page-head">
         <h1>Approvazioni</h1>
-        <p className="lead">Cosa gli agenti chiedono di fare. Consenti vale per questa sola richiesta; se non decidi, scade e non viene consentita. Sotto, le correzioni proposte per gli agenti</p>
+        <p className="lead">Cosa gli agenti chiedono di fare. Consenti vale per questa sola richiesta; se non decidi, non viene consentita. Sotto, le correzioni proposte per gli agenti</p>
       </header>
       {live.error ? (
         <Empty>{live.error}</Empty>
@@ -221,7 +221,7 @@ export function Approvazioni() {
       ) : (
         <ul className="rows" aria-live="polite">
           {list.map(a => {
-            const left = Math.max(0, Math.round((a.scade - now) / 1000))
+            const left = a.scade === null ? undefined : Math.max(0, Math.round((a.scade - now) / 1000))
             return (
               <li key={a.id} className="row approval">
                 <div className="row-main">
@@ -230,7 +230,7 @@ export function Approvazioni() {
                   </strong>
                   <code className="approval-text">{a.etichetta || '(nessun dettaglio)'}</code>
                   {a.parziale && <span className="row-sub">Non si vede per intero (troppo lunga o con parti nascoste): da qui si può solo negare</span>}
-                  <span className="row-sub">scade tra {left} s</span>
+                  <span className="row-sub">{left === undefined ? 'resta qui finché l’agente aspetta' : `scade tra ${left} s`}</span>
                 </div>
                 <div className="detail-actions">
                   <button type="button" className="primary" disabled={isBusy === a.id || a.parziale} onClick={() => void decide(a.id, 'once')}>
